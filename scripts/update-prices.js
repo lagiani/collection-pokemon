@@ -1,9 +1,11 @@
-// Relevé quotidien des prix Cardmarket via TCGdex.
+// Relevé quotidien des prix : cartes (Cardmarket via TCGdex), scellé (guide de prix
+// Cardmarket), cartes gradées PSA (PokemonPriceTracker, si PPT_API_KEY est défini).
 // Lancé par GitHub Actions (.github/workflows/prix.yml).
 // N'enregistre une nouvelle ligne que si le prix d'une carte a changé.
 
 import { pickPrice, pickGuidePrice, fetchCard } from '../prix.js';
 import { downloadPriceGuide } from './build-sealed.js';
+import { fetchPsaPrices, usdPerEur, isPsa } from './psa.js';
 
 const URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -95,6 +97,32 @@ if (sealed.length) {
   }
   console.log(`${sealed.length} produits scellés suivis, ${sealedWithout} sans prix Cardmarket.`);
 }
+
+// Cartes gradées PSA liées à une fiche TCGplayer / PokemonPriceTracker
+const PPT_KEY = process.env.PPT_API_KEY;
+const graded = (await selectAll('items?select=id,user_id,tcgplayer_id,grader,grade,language&category=eq.gradee&tcgplayer_id=not.is.null&order=id').catch((e) => {
+  console.log(`Gradées ignorées (colonne tcgplayer_id absente ? exécuter le bloc 6 du schéma) : ${e.message}`);
+  return [];
+})).filter(isPsa);
+if (graded.length && !PPT_KEY) {
+  console.log(`${graded.length} cartes PSA liées, mais le secret PPT_API_KEY n'est pas défini : prix PSA non relevés.`);
+} else if (graded.length) {
+  let rate = null;
+  try { rate = await usdPerEur(); } catch (e) { console.log(`Prix PSA non relevés, taux de change indisponible : ${e.message}`); }
+  if (rate) {
+    const { prices, skipped, remaining } = await fetchPsaPrices(graded, PPT_KEY, rate);
+    for (const item of graded) {
+      const p = prices.get(item.id);
+      if (!p || latest.get(item.id) === p.value) continue;
+      rows.push({ item_id: item.id, user_id: item.user_id, date: today, value: p.value, low: null, avg30: null, source: 'psa', sales: p.sales });
+    }
+    console.log(`${graded.length} cartes PSA suivies (1 € = ${rate} $), ${prices.size} prix trouvés, crédits restants : ${remaining}.`);
+    for (const [item, why] of skipped) console.log(`  PSA ignorée ${item.id} (${item.tcgplayer_id}) : ${why}`);
+  }
+}
+
+// Toutes les lignes d'un même envoi doivent avoir les mêmes colonnes (« sales » n'existe qu'après le bloc 6)
+if (rows.some((r) => 'sales' in r)) for (const r of rows) if (!('sales' in r)) r.sales = null;
 
 for (let i = 0; i < rows.length; i += 500) {
   const res = await fetch(`${URL}/rest/v1/price_history?on_conflict=item_id,date,source`, {

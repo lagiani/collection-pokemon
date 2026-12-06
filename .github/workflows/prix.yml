@@ -43,6 +43,7 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          PPT_API_KEY: ${{ secrets.PPT_API_KEY }}
 
       # GitHub désactive les tâches planifiées d'un dépôt public sans activité
       # depuis 60 jours. Si le dernier commit a plus de 45 jours, on en crée un vide.

@@ -4,7 +4,8 @@ Application web, installable sur téléphone, pour cataloguer une collection Pok
 
 - **Cartes** : recherche dans la base TCGdex (en français), confirmation par l'image officielle, prix de tendance Cardmarket relevé automatiquement chaque jour.
 - **Scellé** : recherche en français dans le catalogue Cardmarket (≈ 4 500 produits : ETB, displays, tri-packs, Pokébox…), prix de tendance Cardmarket relevé chaque jour.
-- **Gradées, cartes absentes de TCGdex, produits introuvables** : valeur saisie à la main, avec un historique daté.
+- **Gradées PSA (anglaises et japonaises)** : prix médian des ventes PSA de la note sur 30 jours (eBay et Fanatics Collect, via PokemonPriceTracker), converti en euros au taux BCE, relevé chaque jour.
+- **Autres gradées (PCA, Collect Aura…), cartes absentes de TCGdex, produits introuvables** : valeur saisie à la main, avec un historique daté.
 - **Accueil** : valeur totale, répartition en anneau (par catégorie, extension ou type), courbe d'évolution.
 - Ajout, modification et suppression, photo personnelle, import CSV, export CSV et sauvegarde JSON.
 
@@ -21,7 +22,8 @@ Coût : 0 € (GitHub Pages, GitHub Actions et l'offre gratuite de Supabase).
 1. **Settings > Pages** : Source « Deploy from a branch », branche `main`, dossier `/ (root)`. L'adresse de l'application s'affiche au bout d'une minute (`https://<pseudo>.github.io/<dépôt>/`).
 2. **Settings > Secrets and variables > Actions > New repository secret** : crée `SUPABASE_URL` (l'URL du projet).
 3. Crée de la même façon `SUPABASE_SERVICE_ROLE_KEY` (la clé service_role / secret).
-4. **Actions > Relevé quotidien des prix > Run workflow** pour un premier essai. Ensuite, le relevé tourne seul chaque matin.
+4. Facultatif, pour les prix PSA : crée un compte gratuit sur pokemonpricetracker.com, génère une clé d'API et enregistre-la dans le secret `PPT_API_KEY`.
+5. **Actions > Relevé quotidien des prix > Run workflow** pour un premier essai. Ensuite, le relevé tourne seul chaque matin.
 
 ### 3. Compte et sécurité
 1. Dans Supabase, **Authentication > URL Configuration** : mets l'adresse GitHub Pages dans « Site URL ».
@@ -37,6 +39,7 @@ Onglet **Données** : un modèle CSV vide est téléchargeable. Avec la colonne 
 ## À savoir sur les prix
 - La valeur d'une carte est le **prix de tendance Cardmarket** fourni par TCGdex, pour la variante choisie (normale, reverse, holo). À notre connaissance, le guide de prix Cardmarket mélange les langues et ne distingue pas l'état : c'est une référence de marché, pas le prix de vente de ta carte précise. Une valeur manuelle saisie le même jour l'emporte.
 - Scellé : prix de tendance du guide de prix public Cardmarket. Il ne distingue pas la langue du produit : un produit FR peut se vendre plus ou moins cher que l'indication.
+- Gradées PSA : marché surtout américain, en dollars ; une carte n'est mise à jour que si sa note compte au moins 3 ventes, dont une dans les 90 derniers jours. Sinon, la dernière valeur est conservée. L'offre gratuite (100 crédits par jour, 2 à 4 par carte) suffit pour une vingtaine de cartes. Pour lier une carte, colle l'adresse de sa page tcgplayer.com dans sa fiche. `import-psa.csv` contient les 8 PSA de la collection.
 - Le relevé n'enregistre une ligne que si le prix a changé, pour garder la base légère.
 - GitHub désactive les tâches planifiées d'un dépôt public après 60 jours sans activité ; le relevé crée un commit vide tous les 45 jours pour l'éviter.
 - Supabase met en pause les projets gratuits inactifs ; le relevé quotidien devrait suffire à l'en empêcher.
@@ -49,6 +52,7 @@ Onglet **Données** : un modèle CSV vide est téléchargeable. Avec la colonne 
 | `config.js` | URL et clé publique Supabase |
 | `supabase/schema.sql` | Tables, règles d'accès, historique |
 | `scripts/update-prices.js`, `.github/workflows/prix.yml` | Relevé quotidien des prix |
+| `scripts/psa.js` | Prix des cartes gradées PSA (PokemonPriceTracker) |
 | `scripts/build-sealed.js`, `data/scelle.json` | Catalogue Cardmarket du scellé, reconstruit chaque jour (fichiers publics Cardmarket) |
 | `data/noms-pokemon.json` | Noms de Pokémon anglais → français (PokéAPI), pour la recherche |
 | `sw.js`, `manifest.webmanifest`, `icon.svg` | Installation sur téléphone |
