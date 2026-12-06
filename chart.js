@@ -78,3 +78,64 @@ export function lineChart(container, points, { label = 'Valeur' } = {}) {
   svg.addEventListener('pointerdown', (e) => show(e.clientX));
   svg.addEventListener('pointerleave', hide);
 }
+
+// Anneau de répartition (« camembert ») : une part par catégorie, couleurs dans
+// l'ordre fixe de la palette, légende toujours présente avec valeur et pourcentage
+// (elle sert aussi de tableau). Survol ou toucher : la part est mise en avant et
+// son détail s'affiche au centre.
+// slices : [{ label, value, color? }] ; la dernière peut être « Autres » (gris).
+const escH = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+
+export function donutChart(container, slices, { centerLabel = 'Total' } = {}) {
+  const data = slices.filter((s) => s.value > 0);
+  const total = data.reduce((s, d) => s + d.value, 0);
+  if (!total) {
+    container.innerHTML = '<p class="muted small">Aucune valeur à répartir pour l\'instant.</p>';
+    return;
+  }
+  const S = 220, C = S / 2, R = 100, r = 64;
+  const pct = (v) => (v / total * 100).toLocaleString('fr-FR', { maximumFractionDigits: v / total < 0.1 ? 1 : 0 }) + ' %';
+  const pt = (a, rad) => [C + rad * Math.sin(a), C - rad * Math.cos(a)];
+  let a0 = 0;
+  const arcs = data.map((d, i) => {
+    const a1 = a0 + (d.value / total) * Math.PI * 2;
+    const large = a1 - a0 > Math.PI ? 1 : 0;
+    let path;
+    if (data.length === 1) {
+      path = `M${C},${C - R}A${R},${R} 0 1 1 ${C - 0.01},${C - R}Z M${C},${C - r}A${r},${r} 0 1 0 ${C + 0.01},${C - r}Z`;
+    } else {
+      const [x0, y0] = pt(a0, R), [x1, y1] = pt(a1, R), [x2, y2] = pt(a1, r), [x3, y3] = pt(a0, r);
+      path = `M${x0},${y0}A${R},${R} 0 ${large} 1 ${x1},${y1}L${x2},${y2}A${r},${r} 0 ${large} 0 ${x3},${y3}Z`;
+    }
+    a0 = a1;
+    return { ...d, path, color: d.color ?? `var(--cat-${i + 1})` };
+  });
+
+  container.innerHTML = `
+    <div class="donut">
+      <svg viewBox="0 0 ${S} ${S}" role="img" aria-label="Répartition : ${escH(arcs.map((d) => `${d.label} ${pct(d.value)}`).join(', '))}">
+        ${arcs.map((d, i) => `<path d="${d.path}" fill="${d.color}" data-i="${i}" fill-rule="evenodd" class="seg"/>`).join('')}
+        <text x="${C}" y="${C - 6}" text-anchor="middle" class="c-label">${centerLabel}</text>
+        <text x="${C}" y="${C + 18}" text-anchor="middle" class="c-value">${fmtEur(total)}</text>
+      </svg>
+      <ul class="legend">${arcs.map((d, i) => `
+        <li data-i="${i}"><span class="sw" style="background:${d.color}"></span><span class="lab">${escH(d.label)}</span>
+          <span class="v">${fmtEur(d.value)}</span><span class="p">${pct(d.value)}</span></li>`).join('')}
+      </ul>
+    </div>`;
+
+  const svg = container.querySelector('svg');
+  const lab = svg.querySelector('.c-label'), val = svg.querySelector('.c-value');
+  const focus = (i) => {
+    container.querySelectorAll('[data-i]').forEach((el) => el.classList.toggle('dim', i != null && Number(el.dataset.i) !== i));
+    if (i == null) { lab.textContent = centerLabel; val.textContent = fmtEur(total); return; }
+    const d = arcs[i];
+    lab.textContent = d.label.length > 22 ? d.label.slice(0, 21) + '…' : d.label;
+    val.textContent = `${fmtEur(d.value)} · ${pct(d.value)}`;
+  };
+  container.querySelectorAll('[data-i]').forEach((el) => {
+    el.addEventListener('pointerenter', () => focus(Number(el.dataset.i)));
+    el.addEventListener('pointerdown', () => focus(Number(el.dataset.i)));
+    el.addEventListener('pointerleave', () => focus(null));
+  });
+}

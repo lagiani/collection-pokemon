@@ -2,7 +2,8 @@
 // Lancé par GitHub Actions (.github/workflows/prix.yml).
 // N'enregistre une nouvelle ligne que si le prix d'une carte a changé.
 
-import { pickPrice, fetchCard } from '../prix.js';
+import { pickPrice, pickGuidePrice, fetchCard } from '../prix.js';
+import { downloadPriceGuide } from './build-sealed.js';
 
 const URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -32,9 +33,14 @@ async function selectAll(path) {
 
 const today = new Date().toISOString().slice(0, 10);
 
+// Cartes : prix TCGdex. Produits scellés : guide de prix Cardmarket.
 const items = await selectAll(
   'items?select=id,user_id,tcgdex_id,variant&category=eq.carte&tcgdex_id=not.is.null&order=id'
 );
+const sealed = await selectAll('items?select=id,user_id,cardmarket_id&cardmarket_id=not.is.null&order=id').catch((e) => {
+  console.log(`Scellé ignoré (colonne cardmarket_id absente ? exécuter le bloc 5 du schéma) : ${e.message}`);
+  return [];
+});
 const latest = new Map(
   (await selectAll('latest_auto_price?select=item_id,value&order=item_id')).map((r) => [r.item_id, Number(r.value)])
 );
@@ -76,6 +82,18 @@ for (const item of items) {
     avg30: price.avg30,
     source: 'tcgdex',
   });
+}
+
+if (sealed.length) {
+  const guide = await downloadPriceGuide();
+  let sealedWithout = 0;
+  for (const item of sealed) {
+    const price = pickGuidePrice(guide.get(item.cardmarket_id));
+    if (!price) { sealedWithout++; continue; }
+    if (latest.get(item.id) === price.value) continue;
+    rows.push({ item_id: item.id, user_id: item.user_id, date: today, value: price.value, low: price.low, avg30: price.avg30, source: 'cardmarket' });
+  }
+  console.log(`${sealed.length} produits scellés suivis, ${sealedWithout} sans prix Cardmarket.`);
 }
 
 for (let i = 0; i < rows.length; i += 500) {

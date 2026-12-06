@@ -3,7 +3,9 @@
 Application web, installable sur téléphone, pour cataloguer une collection Pokémon (cartes, cartes gradées, produits scellés) et suivre sa valeur dans le temps.
 
 - **Cartes** : recherche dans la base TCGdex (en français), confirmation par l'image officielle, prix de tendance Cardmarket relevé automatiquement chaque jour.
-- **Gradées, scellé, cartes absentes de TCGdex** : valeur saisie à la main, avec un historique daté.
+- **Scellé** : recherche en français dans le catalogue Cardmarket (≈ 4 500 produits : ETB, displays, tri-packs, Pokébox…), prix de tendance Cardmarket relevé chaque jour.
+- **Gradées, cartes absentes de TCGdex, produits introuvables** : valeur saisie à la main, avec un historique daté.
+- **Accueil** : valeur totale, répartition en anneau (par catégorie, extension ou type), courbe d'évolution.
 - Ajout, modification et suppression, photo personnelle, import CSV, export CSV et sauvegarde JSON.
 
 Coût : 0 € (GitHub Pages, GitHub Actions et l'offre gratuite de Supabase).
@@ -34,6 +36,7 @@ Onglet **Données** : un modèle CSV vide est téléchargeable. Avec la colonne 
 
 ## À savoir sur les prix
 - La valeur d'une carte est le **prix de tendance Cardmarket** fourni par TCGdex, pour la variante choisie (normale, reverse, holo). À notre connaissance, le guide de prix Cardmarket mélange les langues et ne distingue pas l'état : c'est une référence de marché, pas le prix de vente de ta carte précise. Une valeur manuelle saisie le même jour l'emporte.
+- Scellé : prix de tendance du guide de prix public Cardmarket. Il ne distingue pas la langue du produit : un produit FR peut se vendre plus ou moins cher que l'indication.
 - Le relevé n'enregistre une ligne que si le prix a changé, pour garder la base légère.
 - GitHub désactive les tâches planifiées d'un dépôt public après 60 jours sans activité ; le relevé crée un commit vide tous les 45 jours pour l'éviter.
 - Supabase met en pause les projets gratuits inactifs ; le relevé quotidien devrait suffire à l'en empêcher.
@@ -46,4 +49,6 @@ Onglet **Données** : un modèle CSV vide est téléchargeable. Avec la colonne 
 | `config.js` | URL et clé publique Supabase |
 | `supabase/schema.sql` | Tables, règles d'accès, historique |
 | `scripts/update-prices.js`, `.github/workflows/prix.yml` | Relevé quotidien des prix |
+| `scripts/build-sealed.js`, `data/scelle.json` | Catalogue Cardmarket du scellé, reconstruit chaque jour (fichiers publics Cardmarket) |
+| `data/noms-pokemon.json` | Noms de Pokémon anglais → français (PokéAPI), pour la recherche |
 | `sw.js`, `manifest.webmanifest`, `icon.svg` | Installation sur téléphone |

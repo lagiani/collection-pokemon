@@ -6,7 +6,11 @@ on:
   workflow_dispatch:        # bouton « Run workflow » pour le lancer à la main
 
 permissions:
-  contents: write           # nécessaire uniquement pour le maintien en vie ci-dessous
+  contents: write           # pour publier le catalogue du scellé mis à jour
+
+concurrency:
+  group: releve-prix
+  cancel-in-progress: false
 
 jobs:
   prix:
@@ -19,6 +23,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+
+      # Catalogue Cardmarket du scellé (prix du jour, noms traduits) utilisé par l'application
+      - name: Mettre à jour le catalogue du scellé
+        run: node scripts/build-sealed.js
+
+      - name: Publier le catalogue
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/scelle.json
+          if ! git diff --cached --quiet; then
+            git commit -m "Catalogue du scellé : prix du $(date +%F)"
+            git push
+          fi
 
       - name: Relever les prix
         run: node scripts/update-prices.js
@@ -33,8 +51,6 @@ jobs:
           last=$(git log -1 --format=%ct)
           now=$(date +%s)
           if [ $(( (now - last) / 86400 )) -ge 45 ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git commit --allow-empty -m "Maintien en vie du relevé des prix"
             git push
           fi

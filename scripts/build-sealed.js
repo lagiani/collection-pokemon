@@ -1,0 +1,137 @@
+// Construit data/scelle.json : le catalogue Cardmarket des produits scellés Pokémon
+// avec leur prix du jour, et une traduction française des noms pour la recherche.
+// Sources publiques et gratuites de Cardmarket (mises à jour une fois par jour) :
+//   productCatalog/productList/products_nonsingles_6.json  (6 = Pokémon)
+//   productCatalog/priceGuide/price_guide_6.json
+// Lancé chaque jour par GitHub Actions, avant le relevé des prix.
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+const CM = 'https://downloads.s3.cardmarket.com/productCatalog';
+const TCGDEX = 'https://api.tcgdex.net/v2';
+const OUT = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'scelle.json');
+
+export async function downloadPriceGuide() {
+  const res = await fetch(`${CM}/priceGuide/price_guide_6.json`);
+  if (!res.ok) throw new Error(`Guide de prix Cardmarket : ${res.status}`);
+  const data = await res.json();
+  return new Map(data.priceGuides.map((g) => [g.idProduct, g]));
+}
+
+// Type de produit Cardmarket -> type affiché dans l'application
+const CATEGORY_FR = {
+  'Pokémon Elite Trainer Boxes': 'Coffret Dresseur d\'Élite',
+  'Pokémon Display': 'Display',
+  'Pokémon Booster': 'Booster',
+  'Pokémon Tins': 'Pokébox / Tin',
+  'Pokémon Blisters': 'Blister',
+  'Pokémon Box Set': 'Coffret',
+  'Pokémon Theme Decks': 'Deck',
+  'Pokémon Coins': 'Pièce',
+  'Pokémon Trainer Kits': 'Kit du dresseur',
+  'Pokémon Lot': 'Lot',
+  'PCG Set': 'Coffret',
+};
+
+// Expressions anglaises courantes -> [nom français affiché, mots-clés de recherche en plus].
+// L'ordre compte : les expressions les plus précises d'abord.
+const TERMS_FR = [
+  [/Elite Trainer Box/gi, 'Coffret Dresseur d\'Élite', 'ETB'],
+  [/Booster Box/gi, 'Display', 'Boîte de boosters'],
+  [/Booster Bundle/gi, 'Bundle', 'Lot de boosters'],
+  [/3-Pack Blister/gi, 'Tri-pack', 'Blister 3 boosters'],
+  [/1-Pack Blister/gi, 'Blister 1 booster', ''],
+  [/Checklane Blister/gi, 'Blister', ''],
+  [/Mini Tins?\b/gi, 'Mini-tin', 'Mini boîte Pokébox'],
+  [/Poké Ball Tin/gi, 'Boîte Poké Ball', 'Pokébox Tin'],
+  [/(?<![-\w])Tin\b/gi, 'Pokébox', 'Boîte métal Tin'],
+  [/Ultra[- ]Premium Collection/gi, 'Coffret Ultra Premium', 'UPC Collection'],
+  [/Premium Collection/gi, 'Coffret Premium', 'Collection'],
+  [/Special Collection/gi, 'Coffret Spécial', 'Collection'],
+  [/Binder Collection/gi, 'Coffret Classeur', 'Collection'],
+  [/Pin Collection/gi, 'Coffret Pin\'s', 'Collection'],
+  [/Poster Collection/gi, 'Coffret Poster', 'Collection'],
+  [/Collection/gi, 'Coffret', 'Collection'],
+  [/Build & Battle( Box)?/gi, 'Coffret Avant-première', 'Build & Battle'],
+  [/League Battle Deck/gi, 'Deck de combat de Ligue', ''],
+  [/Battle Deck/gi, 'Deck de combat', ''],
+  [/Theme Deck/gi, 'Deck à thème', ''],
+];
+
+// Noms d'extensions anglais -> français, d'après TCGdex
+async function setTranslations() {
+  const [en, fr] = await Promise.all(
+    ['en', 'fr'].map((l) => fetch(`${TCGDEX}/${l}/sets`).then((r) => r.json()))
+  );
+  const frById = new Map(fr.map((s) => [s.id, s.name]));
+  const pairs = [];
+  for (const s of en) {
+    const f = frById.get(s.id);
+    if (f && s.name && f !== s.name && s.name.length >= 3) pairs.push([s.name, f]);
+  }
+  // Extensions dont le nom Cardmarket diffère de TCGdex
+  pairs.push(['30th Celebration', '30ᵉ Anniversaire'], ['Celebrations', 'Célébrations']);
+  // Les noms les plus longs d'abord (« Crown Zenith » avant « Zenith »)
+  return pairs.sort((a, b) => b[0].length - a[0].length);
+}
+
+function escapeRx(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+async function main() {
+  const [catalog, guide, sets] = await Promise.all([
+    fetch(`${CM}/productList/products_nonsingles_6.json`).then((r) => {
+      if (!r.ok) throw new Error(`Catalogue Cardmarket : ${r.status}`);
+      return r.json();
+    }),
+    downloadPriceGuide(),
+    setTranslations(),
+  ]);
+
+  // Noms de Pokémon anglais -> français (table issue de PokéAPI, data/noms-pokemon.json)
+  const names = JSON.parse(fs.readFileSync(path.join(path.dirname(OUT), 'noms-pokemon.json'), 'utf8'));
+  const nameRx = new RegExp(`(^|[^\\w])(${Object.keys(names).sort((a, b) => b.length - a.length).map(escapeRx).join('|')})(?=$|[^\\w])`, 'g');
+
+  const setRx = sets.map(([en, fr]) => [new RegExp(`(^|[^\\w])${escapeRx(en)}(?=$|[^\\w])`, 'i'), en, fr]);
+  const products = [];
+  for (const p of catalog.products) {
+    if (p.categoryName === 'Pokémon Coins') continue; // pièces : peu utiles, alourdissent le fichier
+    const g = guide.get(p.idProduct);
+    let setFr = '';
+    let alias = p.name;
+    for (const [rx, en, fr] of setRx) {
+      if (rx.test(p.name)) {
+        setFr = fr;
+        alias = alias.replace(new RegExp(escapeRx(en), 'i'), fr);
+        break;
+      }
+    }
+    const keywords = new Set();
+    for (const [rx, fr, kw] of TERMS_FR) {
+      if (rx.test(alias)) {
+        alias = alias.replace(rx, fr);
+        if (kw) keywords.add(kw);
+      }
+      rx.lastIndex = 0;
+    }
+    alias = alias.replace(nameRx, (_, pre, n) => pre + names[n]);
+    const trend = g?.trend > 0 ? g.trend : g?.avg > 0 ? g.avg : null;
+    // [idProduct, nom Cardmarket, nom français, type, extension FR, tendance, plus bas, mots-clés]
+    products.push([p.idProduct, p.name, alias === p.name ? '' : alias, CATEGORY_FR[p.categoryName] ?? 'Autre', setFr,
+      trend != null ? Math.round(trend * 100) / 100 : null, g?.low > 0 ? g.low : null, [...keywords].join(' ')]);
+  }
+  products.sort((a, b) => b[0] - a[0]); // les plus récents d'abord
+
+  fs.mkdirSync(path.dirname(OUT), { recursive: true });
+  fs.writeFileSync(OUT, JSON.stringify({ updated: catalog.createdAt, products }));
+  console.log(`${products.length} produits scellés écrits dans data/scelle.json (${Math.round(fs.statSync(OUT).size / 1024)} Ko).`);
+}
+
+if (process.argv[1] && process.argv[1].endsWith('build-sealed.js')) {
+  main().catch((e) => {
+    console.error(e);
+    process.exit(1);
+  });
+}

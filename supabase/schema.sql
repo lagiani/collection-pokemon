@@ -32,3 +32,10 @@ grant select, insert, update, delete on public.items, public.price_history to au
 grant select on public.item_values, public.latest_auto_price to authenticated, service_role;
 grant usage, select on all sequences in schema public to authenticated, service_role;
 grant execute on function public.collection_history(date, integer) to authenticated, service_role;
+
+-- 5. Produits scellés : identifiant Cardmarket et prix relevés depuis le guide de prix Cardmarket
+alter table public.items add column if not exists cardmarket_id integer;
+alter table public.price_history drop constraint if exists price_history_source_check;
+alter table public.price_history add constraint price_history_source_check check (source in ('tcgdex', 'manuel', 'cardmarket'));
+create or replace view public.latest_auto_price with (security_invoker = true) as select distinct on (item_id) item_id, value, date from public.price_history where source in ('tcgdex', 'cardmarket') order by item_id, date desc;
+grant select on public.latest_auto_price to authenticated, service_role;
