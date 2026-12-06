@@ -1,7 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { TCGDEX, pickPrice, fetchCard, round2 } from './prix.js';
-import { lineChart } from './chart.js';
+import { lineChart, donutChart } from './chart.js';
 
 // ---------------------------------------------------------------------------
 // Outils
@@ -136,6 +136,36 @@ async function searchCards(query) {
 }
 
 // ---------------------------------------------------------------------------
+// Catalogue Cardmarket du scellé (data/scelle.json, mis à jour chaque jour)
+// ---------------------------------------------------------------------------
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+let sealedCatalog = null;
+async function getSealedCatalog() {
+  if (sealedCatalog) return sealedCatalog;
+  const data = await (await fetch('data/scelle.json', { cache: 'no-cache' })).json();
+  const products = data.products.map(([id, en, fr, type, set, trend, low, kw]) => ({
+    id, en, fr: fr || en, type, set, trend, low, hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
+  }));
+  sealedCatalog = { updated: data.updated, products, byId: new Map(products.map((p) => [p.id, p])) };
+  return sealedCatalog;
+}
+async function searchSealed(query) {
+  const words = norm(query).split(/\s+/).filter(Boolean);
+  if (!words.length || query.trim().length < 2) return [];
+  const { products } = await getSealedCatalog();
+  return products.filter((p) => words.every((w) => p.hay.includes(w))).slice(0, 40);
+}
+// Type affiché d'un produit du catalogue (Cardmarket classe les tri-packs et mini-tins plus largement)
+function sealedType(p) {
+  if (/Tri-pack/.test(p.fr)) return 'Tri-pack';
+  if (/Mini-tin/.test(p.fr)) return 'Mini-tin';
+  if (/Bundle/.test(p.fr)) return 'Coffret';
+  return PRODUCT_TYPES.includes(p.type) ? p.type : 'Autre';
+}
+const sealedPrice = (p) => (p?.trend ? { value: p.trend, low: p.low ?? null, avg30: null } : null);
+const SOURCE_LABEL = { tcgdex: 'Cardmarket', cardmarket: 'Cardmarket', manuel: 'Manuel' };
+
+// ---------------------------------------------------------------------------
 // Routeur
 // ---------------------------------------------------------------------------
 const routes = {
@@ -198,6 +228,31 @@ function viewLogin() {
 const RANGES = { '30 j': [30, 1], '90 j': [90, 1], '1 an': [365, 7], '3 ans': [1095, 14] };
 let currentRange = '90 j';
 
+// Regroupements possibles pour l'anneau de répartition. Au-delà de 7 parts,
+// les plus petites sont réunies dans « Autres » (gris) : couleurs jamais réutilisées.
+function groupValues(items, keyOf) {
+  const sums = new Map();
+  for (const i of items) {
+    if (!i.current) continue;
+    const k = keyOf(i) || 'Non renseigné';
+    sums.set(k, (sums.get(k) ?? 0) + i.quantity * Number(i.current.value));
+  }
+  const sorted = [...sums].sort((a, b) => b[1] - a[1]).map(([label, value]) => ({ label, value }));
+  if (sorted.length <= 8) return sorted;
+  const rest = sorted.slice(7).reduce((s, d) => s + d.value, 0);
+  return [...sorted.slice(0, 7), { label: `Autres (${sorted.length - 7})`, value: rest, color: 'var(--cat-other)' }];
+}
+const SPLITS = {
+  'Catégorie': (items) => {
+    // Ordre et couleurs fixes par catégorie, quel que soit leur poids
+    const by = groupValues(items, (i) => CATEGORIES[i.category]);
+    return Object.values(CATEGORIES).map((l, n) => ({ label: l, value: by.find((d) => d.label === l)?.value ?? 0, color: `var(--cat-${n + 1})` }));
+  },
+  'Extension': (items) => groupValues(items, (i) => i.set_name),
+  'Type': (items) => groupValues(items, (i) => (i.category === 'scelle' ? i.product_type || 'Scellé' : CATEGORIES[i.category])),
+};
+let currentSplit = 'Catégorie';
+
 async function viewDashboard() {
   const items = await loadItems();
   let total = 0, cost = 0, costCovered = 0, count = 0, unvalued = 0;
@@ -227,13 +282,25 @@ async function viewDashboard() {
       ${cost > 0 ? `<div class="card small">Sur les éléments dont tu as saisi le prix d'achat : payé ${eur(cost)}, valeur ${eur(costCovered)},
         <strong class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${eur(gain)}</strong></div>` : ''}
     </section>
+    <h2>Répartition de la valeur</h2>
+    <div class="seg" id="splits">${Object.keys(SPLITS).map((k) => `<button aria-pressed="${k === currentSplit}">${k}</button>`).join('')}</div>
+    <div class="card" id="donut"></div>
     <h2>Évolution de la valeur totale</h2>
     <div class="seg" id="ranges">${Object.keys(RANGES).map((r) => `<button aria-pressed="${r === currentRange}">${r}</button>`).join('')}</div>
     <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
     <h2>Les plus précieux</h2>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
-    <p class="muted small">Valeurs : prix de tendance Cardmarket via TCGdex pour les cartes, valeur saisie à la main pour le gradé et le scellé.</p>`;
+    <p class="muted small">Valeurs : prix de tendance Cardmarket (via TCGdex pour les cartes, guide de prix Cardmarket pour le scellé associé à un produit), valeur saisie à la main sinon.</p>`;
   hydrateThumbs();
+
+  const drawDonut = () => donutChart(document.getElementById('donut'), SPLITS[currentSplit](items));
+  document.getElementById('splits').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    currentSplit = e.target.textContent;
+    document.querySelectorAll('#splits button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    drawDonut();
+  });
+  drawDonut();
 
   const drawChart = async () => {
     const [days, step] = RANGES[currentRange];
@@ -429,6 +496,12 @@ async function showItemForm(body, item, card = null) {
       ${card ? `<div class="notice">Vérifie que c'est bien ta carte : <strong>${esc(card.name)}</strong>, ${esc(card.set?.name)} ${esc(defaults.card_number)}${card.rarity ? ` · ${esc(card.rarity)}` : ''}.</div>` : ''}
       <div><label for="f-name">Nom</label><input id="f-name" name="name" required value="${esc(defaults.name)}"></div>
       ${cat === 'scelle' ? `
+        <div class="card stack" id="cmbox">
+          <div><label for="sq">Produit Cardmarket (pour le prix automatique)</label>
+            <input id="sq" type="search" autocomplete="off" placeholder="ex. ETB Zénith Suprême, tri-pack Électhor, mini-tin Dracaufeu"></div>
+          <div id="slinked" class="small"></div>
+          <div id="sres"></div>
+        </div>
         <div class="row2">
           <div><label for="f-type">Type de produit</label><select id="f-type" name="product_type">${options(PRODUCT_TYPES, item.product_type)}</select></div>
           <div><label for="f-set">Extension</label><input id="f-set" name="set_name" value="${esc(defaults.set_name)}"></div>
@@ -453,7 +526,7 @@ async function showItemForm(body, item, card = null) {
         <div><label for="f-pd">Date d'achat</label><input id="f-pd" name="purchase_date" type="date" value="${item.purchase_date ?? ''}"></div>
       </div>
       ${autoPriced ? `<div class="card small" id="pricepreview">Prix Cardmarket : chargement…</div>` : ''}
-      ${!editing && !autoPriced ? `<div><label for="f-val">Valeur actuelle unitaire (€)</label><input id="f-val" name="value" inputmode="decimal" placeholder="Ta propre estimation"></div>` : ''}
+      ${!editing && !autoPriced ? `<div id="valbox"><label for="f-val">Valeur actuelle unitaire (€)</label><input id="f-val" name="value" inputmode="decimal" placeholder="Ta propre estimation"></div>` : ''}
       ${autoPriced && !editing ? `<p class="muted small">Si la langue n'est pas FR ou l'état pas Near Mint, le prix Cardmarket reste une référence générale : tu pourras ajouter une valeur manuelle depuis la fiche.</p>` : ''}
       <div><label for="f-photo">Photo personnelle (facultatif)</label><input id="f-photo" name="photo" type="file" accept="image/*"></div>
       <div><label for="f-notes">Notes</label><textarea id="f-notes" name="notes" rows="2">${esc(item.notes ?? '')}</textarea></div>
@@ -476,6 +549,59 @@ async function showItemForm(body, item, card = null) {
     update();
   }
   document.getElementById('cancel')?.addEventListener('click', () => (location.hash = `#/item/${item.id}`));
+
+  // Scellé : liaison à un produit du catalogue Cardmarket
+  let cmId = item.cardmarket_id ?? null;
+  let cmPrice = null;
+  if (cat === 'scelle') {
+    const linked = document.getElementById('slinked');
+    const res = document.getElementById('sres');
+    const valbox = document.getElementById('valbox');
+    const showLinked = async () => {
+      if (!cmId) {
+        cmPrice = null;
+        linked.innerHTML = '<span class="muted">Aucun produit associé : la valeur sera à saisir à la main.</span>';
+        if (valbox) valbox.hidden = false;
+        return;
+      }
+      const { byId } = await getSealedCatalog();
+      const p = byId.get(cmId);
+      cmPrice = sealedPrice(p);
+      linked.innerHTML = p
+        ? `<div>Associé à : <strong>${esc(p.fr)}</strong><br><span class="muted">${esc(p.en)}</span></div>
+           <div>Prix Cardmarket : <strong>${eur(p.trend)}</strong> tendance${p.low ? ` · ${eur(p.low)} plus bas` : ''}</div>
+           <button type="button" class="link" id="unlink">Dissocier</button>`
+        : `<span class="muted">Produit Cardmarket n° ${cmId} introuvable dans le catalogue.</span> <button type="button" class="link" id="unlink">Dissocier</button>`;
+      if (valbox) valbox.hidden = Boolean(cmPrice);
+      document.getElementById('unlink').addEventListener('click', () => { cmId = null; showLinked(); });
+    };
+    showLinked();
+    let timer;
+    document.getElementById('sq').addEventListener('input', (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const found = await searchSealed(e.target.value);
+        res.innerHTML = found.length
+          ? `<ul class="list">${found.map((p) => `<li><a href="#" data-cm="${p.id}" style="grid-template-columns:1fr auto">
+              <span><span class="name">${esc(p.fr)}</span><br><span class="sub">${esc(p.type)}${p.fr !== p.en ? ` · ${esc(p.en)}` : ''}</span></span>
+              <span class="price">${eur(p.trend)}</span></a></li>`).join('')}</ul>`
+          : e.target.value.trim().length > 1 ? '<p class="muted small">Aucun produit trouvé. Essaie d\'autres mots (extension, type, Pokémon).</p>' : '';
+      }, 250);
+    });
+    res.addEventListener('click', async (e) => {
+      const a = e.target.closest('[data-cm]');
+      if (!a) return;
+      e.preventDefault();
+      cmId = Number(a.dataset.cm);
+      const p = (await getSealedCatalog()).byId.get(cmId);
+      if (!editing || !form.name.value.trim()) form.name.value = p.fr;
+      form.product_type.value = sealedType(p);
+      if (p.set && !form.set_name.value.trim()) form.set_name.value = p.set;
+      res.innerHTML = '';
+      document.getElementById('sq').value = '';
+      showLinked();
+    });
+  }
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -501,6 +627,7 @@ async function showItemForm(body, item, card = null) {
         image_url: defaults.image_url,
         notes: f.get('notes')?.trim() || null,
       };
+      if (cat === 'scelle') row.cardmarket_id = cmId;
       const file = f.get('photo');
       if (file && file.size) row.photo_path = await uploadPhoto(file);
 
@@ -516,7 +643,8 @@ async function showItemForm(body, item, card = null) {
       // Valeur de départ : prix Cardmarket pour une carte, saisie manuelle sinon
       const prices = [];
       if (autoPriced && livePrice) prices.push({ item_id: id, date: today(), value: livePrice.value, low: livePrice.low, avg30: livePrice.avg30, source: 'tcgdex' });
-      const manual = num(f.get('value'));
+      if (cat === 'scelle' && cmId && cmPrice) prices.push({ item_id: id, date: today(), value: cmPrice.value, low: cmPrice.low, source: 'cardmarket' });
+      const manual = cat === 'scelle' && cmPrice ? null : num(f.get('value'));
       if (manual != null) prices.push({ item_id: id, date: today(), value: manual, source: 'manuel' });
       if (prices.length) {
         const { error } = await sb.from('price_history').upsert(prices, { onConflict: 'item_id,date,source' });
@@ -564,7 +692,7 @@ async function viewItem(id) {
         <div class="tile"><div class="label">Total (×${i.quantity})</div><div class="val">${cur ? eur(cur.value * i.quantity) : '—'}</div></div>
         <div class="tile"><div class="label">Plus-value</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div></div>
       </div>
-      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'tcgdex' ? 'tendance Cardmarket' : 'saisie manuelle'} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
+      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : 'tendance Cardmarket'} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
@@ -578,7 +706,7 @@ async function viewItem(id) {
     </form>
     <h2>Historique</h2>
     ${hist.length ? `<table class="simple"><thead><tr><th>Date</th><th>Source</th><th class="num">Valeur</th><th></th></tr></thead><tbody>
-      ${[...hist].reverse().map((h) => `<tr><td>${new Date(h.date + 'T00:00:00').toLocaleDateString('fr-FR')}</td><td>${h.source === 'tcgdex' ? 'Cardmarket' : 'Manuel'}</td><td class="num">${eur(h.value)}</td>
+      ${[...hist].reverse().map((h) => `<tr><td>${new Date(h.date + 'T00:00:00').toLocaleDateString('fr-FR')}</td><td>${SOURCE_LABEL[h.source] ?? h.source}</td><td class="num">${eur(h.value)}</td>
         <td class="num">${h.source === 'manuel' ? `<button class="link" data-del="${h.id}" aria-label="Supprimer cette valeur">✕</button>` : ''}</td></tr>`).join('')}
       </tbody></table>` : '<p class="muted">Aucune valeur enregistrée.</p>'}
     <h2>Détails</h2>
@@ -641,7 +769,7 @@ async function viewEdit(id) {
 // Import / export
 // ---------------------------------------------------------------------------
 const CSV_COLUMNS = ['categorie', 'nom', 'tcgdex_id', 'extension', 'numero', 'variante', 'langue', 'etat',
-  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes'];
+  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id'];
 
 function parseCSV(text) {
   const sep = (text.split('\n')[0].match(/;/g) || []).length >= (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
@@ -687,7 +815,7 @@ async function viewData() {
     <div class="card stack">
       <p class="small">Fichier CSV (séparateur « ; » ou « , ») avec une ligne d'en-tête. Colonnes reconnues :</p>
       <p class="small muted">${CSV_COLUMNS.join(' ; ')}</p>
-      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id », le nom, l'extension, l'image et le prix sont complétés automatiquement. « valeur » est une valeur manuelle.</p>
+      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle.</p>
       <input type="file" id="csv" accept=".csv,text/csv,text/plain">
       <div id="importlog" class="small"></div>
     </div>
@@ -709,7 +837,7 @@ async function viewData() {
     for (const i of items) {
       lines.push([i.category, i.name, i.tcgdex_id, i.set_name, i.card_number, i.variant, i.language, i.condition,
         i.grader, i.grade, i.product_type, i.quantity, i.purchase_price, i.purchase_date, i.current?.value, i.notes,
-        i.current?.date, i.current?.source].map(csvCell).join(';'));
+        i.cardmarket_id, i.current?.date, i.current?.source].map(csvCell).join(';'));
     }
     download(`collection-${today()}.csv`, '﻿' + lines.join('\n'), 'text/csv');
   });
@@ -750,24 +878,30 @@ async function importRow(r) {
   if (!CATEGORIES[category]) throw new Error(`catégorie inconnue « ${r.categorie} »`);
   let card = null;
   if (r.tcgdex_id) card = await fetchCard(r.tcgdex_id);
+  let product = null;
+  if (r.cardmarket_id) {
+    product = (await getSealedCatalog()).byId.get(Number(r.cardmarket_id));
+    if (!product) throw new Error(`produit Cardmarket ${r.cardmarket_id} introuvable`);
+  }
   const row = {
     category,
-    name: r.nom || card?.name,
+    name: r.nom || card?.name || product?.fr,
     tcgdex_id: card?.id ?? null,
-    set_name: r.extension || card?.set?.name || null,
+    set_name: r.extension || card?.set?.name || product?.set || null,
     card_number: r.numero || (card ? `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}` : null),
     variant: r.variante || (card ? (card.variants?.normal ? 'normal' : Object.keys(card.variants ?? {}).find((k) => card.variants[k]) ?? null) : null),
     language: r.langue || 'FR',
     condition: r.etat || null,
     grader: r.gradeur || null,
     grade: r.note_grade || null,
-    product_type: r.type_produit || null,
+    product_type: r.type_produit || (product ? sealedType(product) : null),
     quantity: Math.max(1, parseInt(r.quantite) || 1),
     purchase_price: num(r.prix_achat),
     purchase_date: r.date_achat || null,
     image_url: card?.image ?? null,
     notes: r.notes || null,
   };
+  if (product) row.cardmarket_id = product.id;
   if (!row.name) throw new Error('nom manquant');
   const { data, error } = await sb.from('items').insert(row).select('id').single();
   if (error) throw error;
@@ -776,6 +910,7 @@ async function importRow(r) {
     const p = pickPrice(card.pricing?.cardmarket, row.variant);
     if (p) prices.push({ item_id: data.id, date: today(), value: p.value, low: p.low, avg30: p.avg30, source: 'tcgdex' });
   }
+  if (product && sealedPrice(product)) prices.push({ item_id: data.id, date: today(), value: product.trend, low: product.low ?? null, source: 'cardmarket' });
   if (num(r.valeur) != null) prices.push({ item_id: data.id, date: today(), value: round2(num(r.valeur)), source: 'manuel' });
   if (prices.length) {
     const { error: e2 } = await sb.from('price_history').insert(prices);
