@@ -174,3 +174,9 @@ table.simple td.num, table.simple th.num { text-align: right; }
 .donut .legend .v { font-weight: 600; text-align: right; white-space: nowrap; }
 .donut .legend .p { color: var(--ink-2); text-align: right; }
 .donut .dim { opacity: .35; }
+
+/* Rappel des valeurs à mettre à jour */
+.reminder { border-left: 3px solid var(--cat-4); }
+.reminder summary { cursor: pointer; list-style-position: outside; margin-left: 16px; }
+.reminder .list { margin-top: 8px; }
+.list .stale { color: var(--down); }
