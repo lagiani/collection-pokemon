@@ -1,0 +1,40 @@
+name: Relevé quotidien des prix
+
+on:
+  schedule:
+    - cron: '17 5 * * *'   # tous les jours vers 6 h 17 (heure de Paris en hiver)
+  workflow_dispatch:        # bouton « Run workflow » pour le lancer à la main
+
+permissions:
+  contents: write           # nécessaire uniquement pour le maintien en vie ci-dessous
+
+jobs:
+  prix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Relever les prix
+        run: node scripts/update-prices.js
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+
+      # GitHub désactive les tâches planifiées d'un dépôt public sans activité
+      # depuis 60 jours. Si le dernier commit a plus de 45 jours, on en crée un vide.
+      - name: Maintien en vie
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          if [ $(( (now - last) / 86400 )) -ge 45 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Maintien en vie du relevé des prix"
+            git push
+          fi

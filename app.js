@@ -1,0 +1,804 @@
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { TCGDEX, pickPrice, fetchCard, round2 } from './prix.js';
+import { lineChart } from './chart.js';
+
+// ---------------------------------------------------------------------------
+// Outils
+// ---------------------------------------------------------------------------
+const app = document.getElementById('app');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const eur = (n) => (n == null || isNaN(n) ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }));
+const today = () => new Date().toISOString().slice(0, 10);
+const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
+
+const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
+const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
+const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'Autre'];
+const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor'];
+const GRADERS = ['PSA', 'CGC', 'PCA', 'Collect Aura', 'BGS', 'Autre'];
+const PRODUCT_TYPES = ['Coffret Dresseur d\'Élite', 'Display', 'Booster', 'Tri-pack', 'Coffret', 'Pokébox / Tin', 'Mini-tin', 'Blister', 'Autre'];
+
+function toast(msg, ms = 2600) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.hidden = true), ms);
+}
+
+function imgUrl(base, quality = 'low') {
+  return base ? `${base}/${quality}.webp` : null;
+}
+
+// ---------------------------------------------------------------------------
+// Supabase
+// ---------------------------------------------------------------------------
+if (SUPABASE_URL.startsWith('A_REMPLACER')) {
+  app.innerHTML = '<div class="notice">Configuration manquante : renseigne SUPABASE_URL et SUPABASE_ANON_KEY dans <code>config.js</code>.</div>';
+  throw new Error('config.js non renseigné');
+}
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let user = null;
+
+async function selectAll(build) {
+  const rows = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await build().range(from, from + 999);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < 1000) return rows;
+  }
+}
+
+// Cache du catalogue avec la valeur actuelle de chaque élément
+let cache = null;
+async function loadItems(force = false) {
+  if (cache && !force) return cache;
+  const [items, values] = await Promise.all([
+    selectAll(() => sb.from('items').select('*').order('created_at', { ascending: false })),
+    selectAll(() => sb.from('item_values').select('*')),
+  ]);
+  const byId = new Map(values.map((v) => [v.item_id, v]));
+  cache = items.map((i) => ({ ...i, current: byId.get(i.id) ?? null }));
+  return cache;
+}
+const invalidate = () => (cache = null);
+
+const photoUrls = new Map();
+async function photoUrl(path) {
+  if (!path) return null;
+  if (photoUrls.has(path)) return photoUrls.get(path);
+  const { data } = await sb.storage.from('photos').createSignedUrl(path, 3600);
+  const url = data?.signedUrl ?? null;
+  photoUrls.set(path, url);
+  return url;
+}
+
+async function uploadPhoto(file) {
+  const blob = await resizeImage(file, 1400);
+  const path = `${user.id}/${crypto.randomUUID()}.jpg`;
+  const { error } = await sb.storage.from('photos').upload(path, blob, { contentType: 'image/jpeg' });
+  if (error) throw error;
+  return path;
+}
+
+function resizeImage(file, max) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob((b) => (b ? resolve(b) : reject(new Error('Image illisible'))), 'image/jpeg', 0.82);
+      URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => reject(new Error('Image illisible'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// TCGdex
+// ---------------------------------------------------------------------------
+let setNames = null;
+async function getSetNames() {
+  if (setNames) return setNames;
+  try {
+    const sets = await (await fetch(`${TCGDEX}/sets`)).json();
+    setNames = new Map(sets.map((s) => [s.id, s.name]));
+  } catch {
+    setNames = new Map();
+  }
+  return setNames;
+}
+const setIdOf = (cardId) => cardId.slice(0, cardId.lastIndexOf('-'));
+
+// « Pikachu 173 » ou « Pikachu 173/165 » : le dernier mot s'il contient un chiffre est le numéro
+async function searchCards(query) {
+  const q = query.trim();
+  if (q.length < 2) return [];
+  let name = q, number = null;
+  const m = q.match(/^(.*\S)\s+([A-Za-z]{0,4}\d+[A-Za-z]?)(?:\/\S+)?$/);
+  if (m) { name = m[1]; number = m[2]; }
+  const params = new URLSearchParams({ name });
+  if (number) params.set('localId', number);
+  let res = await (await fetch(`${TCGDEX}/cards?${params}`)).json();
+  // Les numéros à zéros (006) : on retente sans les zéros, puis par nom seul
+  if (number && (!Array.isArray(res) || !res.length)) {
+    params.set('localId', number.replace(/^0+(?=\d)/, ''));
+    res = await (await fetch(`${TCGDEX}/cards?${params}`)).json();
+  }
+  return Array.isArray(res) ? res.slice(0, 60) : [];
+}
+
+// ---------------------------------------------------------------------------
+// Routeur
+// ---------------------------------------------------------------------------
+const routes = {
+  '': viewDashboard,
+  catalogue: viewCatalogue,
+  ajouter: viewAdd,
+  item: viewItem,
+  modifier: viewEdit,
+  donnees: viewData,
+};
+
+async function route() {
+  if (!user) return viewLogin();
+  const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === name));
+  const view = routes[name] ?? viewDashboard;
+  try {
+    await view(arg ? decodeURIComponent(arg) : undefined);
+  } catch (e) {
+    console.error(e);
+    app.innerHTML = `<div class="notice">Erreur : ${esc(e.message ?? e)}</div>`;
+  }
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+
+// ---------------------------------------------------------------------------
+// Connexion
+// ---------------------------------------------------------------------------
+function viewLogin() {
+  document.getElementById('nav').hidden = true;
+  document.getElementById('logout').hidden = true;
+  app.innerHTML = `
+    <form id="login" class="card stack">
+      <h2>Connexion</h2>
+      <div><label for="email">E-mail</label><input id="email" type="email" autocomplete="email" required></div>
+      <div><label for="pw">Mot de passe</label><input id="pw" type="password" autocomplete="current-password" minlength="8" required></div>
+      <button class="primary" type="submit">Se connecter</button>
+      <button class="secondary" type="button" id="signup">Créer mon compte (première fois)</button>
+      <p class="muted small">Une fois ton compte créé, désactive les inscriptions dans Supabase (voir le guide d'installation).</p>
+    </form>`;
+  const form = document.getElementById('login');
+  const creds = () => ({ email: form.email.value.trim(), password: form.pw.value });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const { error } = await sb.auth.signInWithPassword(creds());
+    if (error) toast('Connexion impossible : ' + error.message);
+  });
+  document.getElementById('signup').addEventListener('click', async () => {
+    if (!form.reportValidity()) return;
+    const { data, error } = await sb.auth.signUp(creds());
+    if (error) return toast('Création impossible : ' + error.message);
+    if (!data.session) toast('Compte créé. Valide l\'e-mail reçu, puis connecte-toi.', 6000);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Accueil
+// ---------------------------------------------------------------------------
+const RANGES = { '30 j': [30, 1], '90 j': [90, 1], '1 an': [365, 7], '3 ans': [1095, 14] };
+let currentRange = '90 j';
+
+async function viewDashboard() {
+  const items = await loadItems();
+  let total = 0, cost = 0, costCovered = 0, count = 0, unvalued = 0;
+  const byCat = { carte: 0, gradee: 0, scelle: 0 };
+  for (const i of items) {
+    count += i.quantity;
+    if (i.current) {
+      const v = i.quantity * Number(i.current.value);
+      total += v;
+      byCat[i.category] += v;
+      if (i.purchase_price != null) { cost += i.quantity * Number(i.purchase_price); costCovered += v; }
+    } else unvalued++;
+  }
+  const gain = costCovered - cost;
+  const top = items.filter((i) => i.current).sort((a, b) => b.current.value * b.quantity - a.current.value * a.quantity).slice(0, 5);
+
+  app.innerHTML = `
+    <section class="stack">
+      <div>
+        <div class="muted small">Valeur estimée de la collection</div>
+        <div class="hero">${eur(total)}</div>
+        <div class="muted small">${count} élément${count > 1 ? 's' : ''}${unvalued ? ` · ${unvalued} sans valeur` : ''}</div>
+      </div>
+      <div class="tiles">
+        ${Object.entries(CATEGORIES).map(([k, l]) => `<div class="tile"><div class="label">${l}</div><div class="val">${eur(byCat[k])}</div></div>`).join('')}
+      </div>
+      ${cost > 0 ? `<div class="card small">Sur les éléments dont tu as saisi le prix d'achat : payé ${eur(cost)}, valeur ${eur(costCovered)},
+        <strong class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${eur(gain)}</strong></div>` : ''}
+    </section>
+    <h2>Évolution de la valeur totale</h2>
+    <div class="seg" id="ranges">${Object.keys(RANGES).map((r) => `<button aria-pressed="${r === currentRange}">${r}</button>`).join('')}</div>
+    <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
+    <h2>Les plus précieux</h2>
+    ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
+    <p class="muted small">Valeurs : prix de tendance Cardmarket via TCGdex pour les cartes, valeur saisie à la main pour le gradé et le scellé.</p>`;
+  hydrateThumbs();
+
+  const drawChart = async () => {
+    const [days, step] = RANGES[currentRange];
+    const { data, error } = await sb.rpc('collection_history', { p_from: daysAgo(days), p_step: step });
+    const el = document.getElementById('chart');
+    if (!el) return;
+    if (error) { el.innerHTML = `<p class="muted small">${esc(error.message)}</p>`; return; }
+    // On ignore les jours précédant le premier relevé
+    const pts = data.map((r) => ({ d: r.d, v: Number(r.total) }));
+    const first = pts.findIndex((p) => p.v > 0);
+    lineChart(el, first < 0 ? [] : pts.slice(first), { label: 'Valeur totale' });
+  };
+  document.getElementById('ranges').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    currentRange = e.target.textContent;
+    document.querySelectorAll('#ranges button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    drawChart();
+  });
+  drawChart();
+}
+
+function describe(i) {
+  const parts = [];
+  if (i.set_name) parts.push(i.set_name);
+  if (i.card_number) parts.push(i.card_number);
+  if (i.category === 'gradee' && (i.grader || i.grade)) parts.push(`${i.grader ?? ''} ${i.grade ?? ''}`.trim());
+  if (i.category === 'scelle' && i.product_type) parts.push(i.product_type);
+  if (i.variant && i.variant !== 'normal' && i.variant !== 'holo') parts.push(VARIANTS[i.variant] ?? i.variant);
+  if (i.language && i.language !== 'FR') parts.push(i.language);
+  return parts.join(' · ');
+}
+
+function itemList(items) {
+  return `<ul class="list">${items.map((i) => `
+    <li><a href="#/item/${i.id}">
+      ${i.image_url ? `<img class="thumb" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb'}))" alt="" src="${esc(imgUrl(i.image_url))}">`
+        : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}">${CATEGORIES[i.category]}</span>`}
+      <span><span class="name">${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
+        <span class="sub">${esc(describe(i))}</span></span>
+      <span class="price">${i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
+    </a></li>`).join('')}</ul>`;
+}
+
+// Remplace les vignettes sans image officielle par la photo personnelle
+async function hydrateThumbs() {
+  for (const el of app.querySelectorAll('[data-photo]')) {
+    if (!el.dataset.photo) continue;
+    const url = await photoUrl(el.dataset.photo);
+    if (url) el.outerHTML = `<img class="thumb" alt="" src="${esc(url)}">`;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Catalogue
+// ---------------------------------------------------------------------------
+const catState = { q: '', cat: '', sort: 'valeur' };
+
+async function viewCatalogue() {
+  const items = await loadItems();
+  app.innerHTML = `
+    <input id="q" type="search" placeholder="Rechercher (nom, extension, numéro)" value="${esc(catState.q)}">
+    <div class="seg" id="cats">
+      ${[['', 'Tout'], ...Object.entries(CATEGORIES)].map(([k, l]) => `<button data-cat="${k}" aria-pressed="${catState.cat === k}">${l}</button>`).join('')}
+    </div>
+    <select id="sort" aria-label="Trier">
+      <option value="valeur">Valeur décroissante</option>
+      <option value="nom">Nom</option>
+      <option value="recent">Ajouts récents</option>
+      <option value="extension">Extension</option>
+    </select>
+    <p class="muted small" id="count"></p>
+    <div id="results"></div>`;
+  document.getElementById('sort').value = catState.sort;
+
+  const render = () => {
+    const q = catState.q.toLowerCase();
+    let list = items.filter((i) => (!catState.cat || i.category === catState.cat) &&
+      (!q || `${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.notes ?? ''}`.toLowerCase().includes(q)));
+    const val = (i) => (i.current ? i.current.value * i.quantity : -1);
+    const sorters = {
+      valeur: (a, b) => val(b) - val(a),
+      nom: (a, b) => a.name.localeCompare(b.name, 'fr'),
+      recent: (a, b) => b.created_at.localeCompare(a.created_at),
+      extension: (a, b) => (a.set_name ?? '').localeCompare(b.set_name ?? '', 'fr') || (parseInt(a.card_number) || 0) - (parseInt(b.card_number) || 0),
+    };
+    list = [...list].sort(sorters[catState.sort]);
+    const sum = list.reduce((s, i) => s + Math.max(val(i), 0), 0);
+    document.getElementById('count').textContent = `${list.length} ligne${list.length > 1 ? 's' : ''} · ${eur(sum)}`;
+    document.getElementById('results').innerHTML = list.length ? itemList(list) : '<p class="muted">Aucun élément.</p>';
+    hydrateThumbs();
+  };
+  document.getElementById('q').addEventListener('input', (e) => { catState.q = e.target.value; render(); });
+  document.getElementById('sort').addEventListener('change', (e) => { catState.sort = e.target.value; render(); });
+  document.getElementById('cats').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    catState.cat = e.target.dataset.cat;
+    document.querySelectorAll('#cats button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    render();
+  });
+  render();
+}
+
+// ---------------------------------------------------------------------------
+// Ajout
+// ---------------------------------------------------------------------------
+async function viewAdd() {
+  app.innerHTML = `
+    <h2>Ajouter</h2>
+    <div class="seg" id="addcat">
+      ${Object.entries(CATEGORIES).map(([k, l], i) => `<button data-cat="${k}" aria-pressed="${i === 0}">${l}</button>`).join('')}
+    </div>
+    <div id="addbody"></div>`;
+  const body = document.getElementById('addbody');
+  const show = (cat) => (cat === 'scelle' ? showItemForm(body, { category: 'scelle' }) : showCardSearch(body, cat));
+  document.getElementById('addcat').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    document.querySelectorAll('#addcat button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    show(e.target.dataset.cat);
+  });
+  show('carte');
+}
+
+function showCardSearch(body, category) {
+  body.innerHTML = `
+    <div class="stack">
+      <div>
+        <label for="cq">Nom de la carte, éventuellement suivi du numéro</label>
+        <input id="cq" type="search" placeholder="ex. Pikachu 173 ou Dracaufeu" autocomplete="off">
+      </div>
+      <div id="cres"></div>
+      <button class="link" id="manual">La carte est introuvable : saisie libre</button>
+    </div>`;
+  const input = document.getElementById('cq');
+  const res = document.getElementById('cres');
+  let timer, seq = 0;
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      res.innerHTML = '<p class="muted small">Recherche…</p>';
+      try {
+        const [cards, names] = await Promise.all([searchCards(input.value), getSetNames()]);
+        if (mine !== seq) return;
+        res.innerHTML = cards.length
+          ? `<div class="results">${cards.map((c) => `
+              <button data-id="${esc(c.id)}">
+                ${c.image ? `<img loading="lazy" alt="" onerror="this.remove()" src="${esc(imgUrl(c.image))}">` : `<div class="noimg">Pas d'image</div>`}
+                <div class="cap"><strong>${esc(c.name)}</strong> ${esc(c.localId)}<br><span class="muted">${esc(names.get(setIdOf(c.id)) ?? setIdOf(c.id))}</span></div>
+              </button>`).join('')}</div>`
+          : '<p class="muted small">Aucun résultat. Essaie le nom seul, ou la saisie libre.</p>';
+      } catch (e) {
+        res.innerHTML = `<p class="muted small">TCGdex ne répond pas (${esc(e.message)}).</p>`;
+      }
+    }, 350);
+  });
+  res.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button[data-id]');
+    if (!btn) return;
+    res.innerHTML = '<p class="muted small">Chargement de la fiche…</p>';
+    const card = await fetchCard(btn.dataset.id);
+    showItemForm(body, { category }, card);
+  });
+  document.getElementById('manual').addEventListener('click', () => showItemForm(body, { category }));
+  input.focus();
+}
+
+function options(list, selected, labels) {
+  return list.map((v) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(labels ? labels[v] : v)}</option>`).join('');
+}
+
+// Formulaire commun à l'ajout et à la modification.
+// item : valeurs existantes ; card : fiche TCGdex choisie (facultatif)
+async function showItemForm(body, item, card = null) {
+  const cat = item.category;
+  const editing = Boolean(item.id);
+  const tcgId = card?.id ?? item.tcgdex_id ?? null;
+  const variants = card ? Object.entries(card.variants ?? {}).filter(([, ok]) => ok).map(([k]) => k) : [];
+  const variantList = variants.length ? variants : Object.keys(VARIANTS);
+  const defaults = {
+    name: card?.name ?? item.name ?? '',
+    set_name: card?.set?.name ?? item.set_name ?? '',
+    card_number: card ? `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}` : item.card_number ?? '',
+    variant: item.variant ?? (variantList.includes('normal') ? 'normal' : variantList[0]),
+    image_url: card?.image ?? item.image_url ?? null,
+  };
+  const autoPriced = cat === 'carte' && tcgId;
+  const imgSrc = defaults.image_url ? imgUrl(defaults.image_url, 'high') : await photoUrl(item.photo_path);
+
+  body.innerHTML = `
+    <form id="itemform" class="stack">
+      ${imgSrc ? `<img class="big" onerror="this.remove()" alt="${esc(defaults.name)}" src="${esc(imgSrc)}">`
+        : card ? '<div class="bignoimg">Pas d\'image officielle</div>' : ''}
+      ${card ? `<div class="notice">Vérifie que c'est bien ta carte : <strong>${esc(card.name)}</strong>, ${esc(card.set?.name)} ${esc(defaults.card_number)}${card.rarity ? ` · ${esc(card.rarity)}` : ''}.</div>` : ''}
+      <div><label for="f-name">Nom</label><input id="f-name" name="name" required value="${esc(defaults.name)}"></div>
+      ${cat === 'scelle' ? `
+        <div class="row2">
+          <div><label for="f-type">Type de produit</label><select id="f-type" name="product_type">${options(PRODUCT_TYPES, item.product_type)}</select></div>
+          <div><label for="f-set">Extension</label><input id="f-set" name="set_name" value="${esc(defaults.set_name)}"></div>
+        </div>` : `
+        <div class="row2">
+          <div><label for="f-set">Extension</label><input id="f-set" name="set_name" value="${esc(defaults.set_name)}" ${card ? 'readonly' : ''}></div>
+          <div><label for="f-num">Numéro</label><input id="f-num" name="card_number" value="${esc(defaults.card_number)}" ${card ? 'readonly' : ''}></div>
+        </div>
+        <div class="row2">
+          <div><label for="f-var">Variante</label><select id="f-var" name="variant">${options(variantList, defaults.variant, VARIANTS)}</select></div>
+          ${cat === 'carte'
+            ? `<div><label for="f-cond">État</label><select id="f-cond" name="condition"><option value="">—</option>${options(CONDITIONS, item.condition ?? 'Near Mint')}</select></div>`
+            : `<div><label for="f-grader">Société de gradation</label><select id="f-grader" name="grader">${options(GRADERS, item.grader)}</select></div>`}
+        </div>
+        ${cat === 'gradee' ? `<div><label for="f-grade">Note</label><input id="f-grade" name="grade" inputmode="decimal" value="${esc(item.grade ?? '')}" placeholder="ex. 10"></div>` : ''}`}
+      <div class="row2">
+        <div><label for="f-lang">Langue</label><select id="f-lang" name="language">${options(LANGUAGES, item.language ?? 'FR')}</select></div>
+        <div><label for="f-qty">Quantité</label><input id="f-qty" name="quantity" type="number" min="1" step="1" value="${item.quantity ?? 1}"></div>
+      </div>
+      <div class="row2">
+        <div><label for="f-pp">Prix d'achat unitaire (€)</label><input id="f-pp" name="purchase_price" inputmode="decimal" value="${item.purchase_price ?? ''}"></div>
+        <div><label for="f-pd">Date d'achat</label><input id="f-pd" name="purchase_date" type="date" value="${item.purchase_date ?? ''}"></div>
+      </div>
+      ${autoPriced ? `<div class="card small" id="pricepreview">Prix Cardmarket : chargement…</div>` : ''}
+      ${!editing && !autoPriced ? `<div><label for="f-val">Valeur actuelle unitaire (€)</label><input id="f-val" name="value" inputmode="decimal" placeholder="Ta propre estimation"></div>` : ''}
+      ${autoPriced && !editing ? `<p class="muted small">Si la langue n'est pas FR ou l'état pas Near Mint, le prix Cardmarket reste une référence générale : tu pourras ajouter une valeur manuelle depuis la fiche.</p>` : ''}
+      <div><label for="f-photo">Photo personnelle (facultatif)</label><input id="f-photo" name="photo" type="file" accept="image/*"></div>
+      <div><label for="f-notes">Notes</label><textarea id="f-notes" name="notes" rows="2">${esc(item.notes ?? '')}</textarea></div>
+      <button class="primary" type="submit">${editing ? 'Enregistrer les modifications' : 'Ajouter à ma collection'}</button>
+      ${editing ? `<button class="secondary" type="button" id="cancel">Annuler</button>` : ''}
+    </form>`;
+
+  const form = document.getElementById('itemform');
+  let livePrice = null;
+  if (autoPriced) {
+    const preview = document.getElementById('pricepreview');
+    const fullCard = card ?? (await fetchCard(tcgId).catch(() => null));
+    const update = () => {
+      livePrice = pickPrice(fullCard?.pricing?.cardmarket, form.variant?.value);
+      preview.innerHTML = livePrice
+        ? `Prix Cardmarket (${esc(VARIANTS[form.variant?.value] ?? '')}) : <strong>${eur(livePrice.value)}</strong> tendance · ${eur(livePrice.avg30)} moy. 30 j · ${eur(livePrice.low)} plus bas`
+        : 'Pas de prix Cardmarket pour cette variante : ajoute une valeur manuelle depuis la fiche.';
+    };
+    form.variant?.addEventListener('change', update);
+    update();
+  }
+  document.getElementById('cancel')?.addEventListener('click', () => (location.hash = `#/item/${item.id}`));
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const f = new FormData(form);
+      const row = {
+        category: cat,
+        name: f.get('name').trim(),
+        tcgdex_id: tcgId,
+        set_name: f.get('set_name')?.trim() || null,
+        card_number: f.get('card_number')?.trim() || null,
+        language: f.get('language'),
+        variant: f.get('variant') || null,
+        condition: f.get('condition') || null,
+        grader: f.get('grader') || null,
+        grade: f.get('grade')?.trim() || null,
+        product_type: f.get('product_type') || null,
+        quantity: Math.max(1, parseInt(f.get('quantity')) || 1),
+        purchase_price: num(f.get('purchase_price')),
+        purchase_date: f.get('purchase_date') || null,
+        image_url: defaults.image_url,
+        notes: f.get('notes')?.trim() || null,
+      };
+      const file = f.get('photo');
+      if (file && file.size) row.photo_path = await uploadPhoto(file);
+
+      let id = item.id;
+      if (editing) {
+        const { error } = await sb.from('items').update(row).eq('id', id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await sb.from('items').insert(row).select('id').single();
+        if (error) throw error;
+        id = data.id;
+      }
+      // Valeur de départ : prix Cardmarket pour une carte, saisie manuelle sinon
+      const prices = [];
+      if (autoPriced && livePrice) prices.push({ item_id: id, date: today(), value: livePrice.value, low: livePrice.low, avg30: livePrice.avg30, source: 'tcgdex' });
+      const manual = num(f.get('value'));
+      if (manual != null) prices.push({ item_id: id, date: today(), value: manual, source: 'manuel' });
+      if (prices.length) {
+        const { error } = await sb.from('price_history').upsert(prices, { onConflict: 'item_id,date,source' });
+        if (error) throw error;
+      }
+      invalidate();
+      toast(editing ? 'Modifications enregistrées' : 'Ajouté à ta collection');
+      location.hash = `#/item/${id}`;
+    } catch (err) {
+      toast('Erreur : ' + (err.message ?? err), 5000);
+      btn.disabled = false;
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Fiche d'un élément
+// ---------------------------------------------------------------------------
+async function viewItem(id) {
+  const items = await loadItems();
+  const i = items.find((x) => x.id === id);
+  if (!i) { app.innerHTML = '<p>Élément introuvable.</p>'; return; }
+  const { data: hist, error } = await sb.from('price_history').select('*').eq('item_id', id).order('date');
+  if (error) throw error;
+  const img = i.image_url ? imgUrl(i.image_url, 'high') : await photoUrl(i.photo_path);
+  const photo = i.image_url && i.photo_path ? await photoUrl(i.photo_path) : null;
+  const cur = i.current;
+  const gain = cur && i.purchase_price != null ? (cur.value - i.purchase_price) * i.quantity : null;
+
+  // Une valeur par jour pour la courbe (le manuel l'emporte le même jour)
+  const byDay = new Map();
+  for (const h of hist) if (!byDay.has(h.date) || h.source === 'manuel') byDay.set(h.date, Number(h.value));
+  const points = [...byDay].map(([d, v]) => ({ d, v }));
+  if (points.length && points[points.length - 1].d !== today()) points.push({ d: today(), v: points[points.length - 1].v });
+
+  app.innerHTML = `
+    <div class="stack">
+      ${img ? `<img class="big" onerror="this.remove()" alt="${esc(i.name)}" src="${esc(img)}">` : ''}
+      <div>
+        <h2 style="margin:0">${esc(i.name)}</h2>
+        <div class="muted">${esc(describe(i))}</div>
+      </div>
+      <div class="tiles">
+        <div class="tile"><div class="label">Valeur unitaire</div><div class="val">${eur(cur?.value)}</div></div>
+        <div class="tile"><div class="label">Total (×${i.quantity})</div><div class="val">${cur ? eur(cur.value * i.quantity) : '—'}</div></div>
+        <div class="tile"><div class="label">Plus-value</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div></div>
+      </div>
+      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'tcgdex' ? 'tendance Cardmarket' : 'saisie manuelle'} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
+    </div>
+    <h2>Évolution de la valeur unitaire</h2>
+    <div class="card"><div class="chart" id="chart"></div></div>
+    <h2>Ajouter une valeur manuelle</h2>
+    <form id="manual" class="card stack">
+      <div class="row2">
+        <div><label for="m-val">Valeur unitaire (€)</label><input id="m-val" name="value" inputmode="decimal" required></div>
+        <div><label for="m-date">Date</label><input id="m-date" name="date" type="date" value="${today()}" required></div>
+      </div>
+      <button class="secondary" type="submit">Enregistrer cette valeur</button>
+    </form>
+    <h2>Historique</h2>
+    ${hist.length ? `<table class="simple"><thead><tr><th>Date</th><th>Source</th><th class="num">Valeur</th><th></th></tr></thead><tbody>
+      ${[...hist].reverse().map((h) => `<tr><td>${new Date(h.date + 'T00:00:00').toLocaleDateString('fr-FR')}</td><td>${h.source === 'tcgdex' ? 'Cardmarket' : 'Manuel'}</td><td class="num">${eur(h.value)}</td>
+        <td class="num">${h.source === 'manuel' ? `<button class="link" data-del="${h.id}" aria-label="Supprimer cette valeur">✕</button>` : ''}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted">Aucune valeur enregistrée.</p>'}
+    <h2>Détails</h2>
+    <dl class="facts card">
+      <dt>Catégorie</dt><dd>${CATEGORIES[i.category]}</dd>
+      ${i.language ? `<dt>Langue</dt><dd>${esc(i.language)}</dd>` : ''}
+      ${i.condition ? `<dt>État</dt><dd>${esc(i.condition)}</dd>` : ''}
+      ${i.purchase_price != null ? `<dt>Prix d'achat</dt><dd>${eur(i.purchase_price)} l'unité${i.purchase_date ? ` le ${new Date(i.purchase_date + 'T00:00:00').toLocaleDateString('fr-FR')}` : ''}</dd>` : ''}
+      ${i.tcgdex_id ? `<dt>Référence</dt><dd>${esc(i.tcgdex_id)}</dd>` : ''}
+      ${i.notes ? `<dt>Notes</dt><dd>${esc(i.notes)}</dd>` : ''}
+    </dl>
+    ${photo ? `<h2>Ma photo</h2><img class="big" onerror="this.remove()" alt="Photo personnelle" src="${esc(photo)}">` : ''}
+    <div class="stack" style="margin-top:20px">
+      <button class="secondary" id="edit">Modifier</button>
+      <button class="danger" id="delete">Supprimer de ma collection</button>
+    </div>`;
+
+  lineChart(document.getElementById('chart'), points, { label: `Valeur de ${i.name}` });
+
+  document.getElementById('manual').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const { error } = await sb.from('price_history').upsert(
+      { item_id: id, date: f.get('date'), value: num(f.get('value')), source: 'manuel' },
+      { onConflict: 'item_id,date,source' }
+    );
+    if (error) return toast('Erreur : ' + error.message);
+    invalidate();
+    toast('Valeur enregistrée');
+    viewItem(id);
+  });
+  app.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm('Supprimer cette valeur manuelle ?')) return;
+    const { error } = await sb.from('price_history').delete().eq('id', b.dataset.del);
+    if (error) return toast('Erreur : ' + error.message);
+    invalidate();
+    viewItem(id);
+  }));
+  document.getElementById('edit').addEventListener('click', () => (location.hash = `#/modifier/${id}`));
+  document.getElementById('delete').addEventListener('click', async () => {
+    if (!confirm(`Supprimer « ${i.name} » et tout son historique ?`)) return;
+    if (i.photo_path) await sb.storage.from('photos').remove([i.photo_path]);
+    const { error } = await sb.from('items').delete().eq('id', id);
+    if (error) return toast('Erreur : ' + error.message);
+    invalidate();
+    toast('Supprimé');
+    location.hash = '#/catalogue';
+  });
+}
+
+async function viewEdit(id) {
+  const items = await loadItems();
+  const i = items.find((x) => x.id === id);
+  if (!i) { app.innerHTML = '<p>Élément introuvable.</p>'; return; }
+  app.innerHTML = `<h2>Modifier</h2><div id="editbody"></div>`;
+  await showItemForm(document.getElementById('editbody'), i);
+}
+
+// ---------------------------------------------------------------------------
+// Import / export
+// ---------------------------------------------------------------------------
+const CSV_COLUMNS = ['categorie', 'nom', 'tcgdex_id', 'extension', 'numero', 'variante', 'langue', 'etat',
+  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes'];
+
+function parseCSV(text) {
+  const sep = (text.split('\n')[0].match(/;/g) || []).length >= (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
+  const rows = [];
+  let row = [], field = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (c === '"') quoted = false;
+      else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === sep) { row.push(field); field = ''; }
+    else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.some((v) => v.trim())) rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  row.push(field);
+  if (row.some((v) => v.trim())) rows.push(row);
+  const head = rows.shift().map((h) => h.trim().toLowerCase());
+  return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, (r[i] ?? '').trim()])));
+}
+
+const csvCell = (v) => {
+  const s = String(v ?? '');
+  return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+function download(name, content, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+async function viewData() {
+  app.innerHTML = `
+    <h2>Importer une liste</h2>
+    <div class="card stack">
+      <p class="small">Fichier CSV (séparateur « ; » ou « , ») avec une ligne d'en-tête. Colonnes reconnues :</p>
+      <p class="small muted">${CSV_COLUMNS.join(' ; ')}</p>
+      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id », le nom, l'extension, l'image et le prix sont complétés automatiquement. « valeur » est une valeur manuelle.</p>
+      <input type="file" id="csv" accept=".csv,text/csv,text/plain">
+      <div id="importlog" class="small"></div>
+    </div>
+    <h2>Exporter</h2>
+    <div class="stack">
+      <button class="secondary" id="expcsv">Catalogue avec valeurs actuelles (CSV)</button>
+      <button class="secondary" id="expjson">Sauvegarde complète avec l'historique (JSON)</button>
+      <button class="secondary" id="tpl">Modèle d'import vide (CSV)</button>
+    </div>
+    <h2>Compte</h2>
+    <p class="muted small">Connecté : ${esc(user.email)}</p>`;
+
+  document.getElementById('tpl').addEventListener('click', () =>
+    download('modele-import.csv', '﻿' + CSV_COLUMNS.join(';') + '\n', 'text/csv'));
+
+  document.getElementById('expcsv').addEventListener('click', async () => {
+    const items = await loadItems(true);
+    const lines = [[...CSV_COLUMNS, 'valeur_date', 'valeur_source'].join(';')];
+    for (const i of items) {
+      lines.push([i.category, i.name, i.tcgdex_id, i.set_name, i.card_number, i.variant, i.language, i.condition,
+        i.grader, i.grade, i.product_type, i.quantity, i.purchase_price, i.purchase_date, i.current?.value, i.notes,
+        i.current?.date, i.current?.source].map(csvCell).join(';'));
+    }
+    download(`collection-${today()}.csv`, '﻿' + lines.join('\n'), 'text/csv');
+  });
+
+  document.getElementById('expjson').addEventListener('click', async () => {
+    const [items, history] = await Promise.all([
+      selectAll(() => sb.from('items').select('*').order('created_at')),
+      selectAll(() => sb.from('price_history').select('*').order('id')),
+    ]);
+    download(`sauvegarde-collection-${today()}.json`, JSON.stringify({ exported_at: new Date().toISOString(), items, history }, null, 1), 'application/json');
+  });
+
+  document.getElementById('csv').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const log = document.getElementById('importlog');
+    const rows = parseCSV((await file.text()).replace(/^﻿/, ''));
+    if (!confirm(`Importer ${rows.length} ligne(s) ?`)) return;
+    let ok = 0;
+    const errors = [];
+    for (const [n, r] of rows.entries()) {
+      log.textContent = `Import ${n + 1}/${rows.length}…`;
+      try {
+        await importRow(r);
+        ok++;
+      } catch (err) {
+        errors.push(`Ligne ${n + 2} (${r.nom || r.tcgdex_id || '?'}) : ${err.message ?? err}`);
+      }
+    }
+    invalidate();
+    log.innerHTML = `<p><strong>${ok}</strong> ligne(s) importée(s).</p>${errors.length ? `<p class="down">${errors.length} erreur(s) :</p><ul>${errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
+    e.target.value = '';
+  });
+}
+
+async function importRow(r) {
+  const category = (r.categorie || 'carte').toLowerCase().replace('gradée', 'gradee').replace('scellé', 'scelle');
+  if (!CATEGORIES[category]) throw new Error(`catégorie inconnue « ${r.categorie} »`);
+  let card = null;
+  if (r.tcgdex_id) card = await fetchCard(r.tcgdex_id);
+  const row = {
+    category,
+    name: r.nom || card?.name,
+    tcgdex_id: card?.id ?? null,
+    set_name: r.extension || card?.set?.name || null,
+    card_number: r.numero || (card ? `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}` : null),
+    variant: r.variante || (card ? (card.variants?.normal ? 'normal' : Object.keys(card.variants ?? {}).find((k) => card.variants[k]) ?? null) : null),
+    language: r.langue || 'FR',
+    condition: r.etat || null,
+    grader: r.gradeur || null,
+    grade: r.note_grade || null,
+    product_type: r.type_produit || null,
+    quantity: Math.max(1, parseInt(r.quantite) || 1),
+    purchase_price: num(r.prix_achat),
+    purchase_date: r.date_achat || null,
+    image_url: card?.image ?? null,
+    notes: r.notes || null,
+  };
+  if (!row.name) throw new Error('nom manquant');
+  const { data, error } = await sb.from('items').insert(row).select('id').single();
+  if (error) throw error;
+  const prices = [];
+  if (category === 'carte' && card) {
+    const p = pickPrice(card.pricing?.cardmarket, row.variant);
+    if (p) prices.push({ item_id: data.id, date: today(), value: p.value, low: p.low, avg30: p.avg30, source: 'tcgdex' });
+  }
+  if (num(r.valeur) != null) prices.push({ item_id: data.id, date: today(), value: round2(num(r.valeur)), source: 'manuel' });
+  if (prices.length) {
+    const { error: e2 } = await sb.from('price_history').insert(prices);
+    if (e2) throw e2;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Démarrage
+// ---------------------------------------------------------------------------
+document.getElementById('logout').addEventListener('click', async () => {
+  await sb.auth.signOut();
+});
+
+sb.auth.onAuthStateChange((_event, session) => {
+  const was = user?.id;
+  user = session?.user ?? null;
+  if (was === user?.id && _event !== 'INITIAL_SESSION') return;
+  invalidate();
+  document.getElementById('nav').hidden = !user;
+  document.getElementById('logout').hidden = !user;
+  // Hors du rappel : appeler Supabase depuis onAuthStateChange peut bloquer la session
+  setTimeout(route, 0);
+});
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

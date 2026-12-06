@@ -1,0 +1,9 @@
+{
+  "name": "collection-pokemon",
+  "private": true,
+  "type": "module",
+  "description": "Suivi d'une collection Pokémon (cartes, gradées, scellé) avec valorisation Cardmarket.",
+  "scripts": {
+    "prix": "node scripts/update-prices.js"
+  }
+}
