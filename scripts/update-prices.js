@@ -1,0 +1,95 @@
+// Relevé quotidien des prix Cardmarket via TCGdex.
+// Lancé par GitHub Actions (.github/workflows/prix.yml).
+// N'enregistre une nouvelle ligne que si le prix d'une carte a changé.
+
+import { pickPrice, fetchCard } from '../prix.js';
+
+const URL = process.env.SUPABASE_URL;
+const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
+if (!URL || !KEY) {
+  console.error('SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY doivent être définis.');
+  process.exit(1);
+}
+
+// Les nouvelles clés secrètes Supabase (sb_secret_…) passent uniquement dans l'en-tête apikey ;
+// l'ancienne clé service_role (JWT) passe aussi en Authorization.
+const headers = { apikey: KEY, 'Content-Type': 'application/json' };
+if (!KEY.startsWith('sb_')) headers.Authorization = `Bearer ${KEY}`;
+
+async function selectAll(path) {
+  const rows = [];
+  const page = 1000;
+  for (let from = 0; ; from += page) {
+    const res = await fetch(`${URL}/rest/v1/${path}`, {
+      headers: { ...headers, Range: `${from}-${from + page - 1}` },
+    });
+    if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+    const batch = await res.json();
+    rows.push(...batch);
+    if (batch.length < page) return rows;
+  }
+}
+
+const today = new Date().toISOString().slice(0, 10);
+
+const items = await selectAll(
+  'items?select=id,user_id,tcgdex_id,variant&category=eq.carte&tcgdex_id=not.is.null&order=id'
+);
+const latest = new Map(
+  (await selectAll('latest_auto_price?select=item_id,value&order=item_id')).map((r) => [r.item_id, Number(r.value)])
+);
+
+const ids = [...new Set(items.map((i) => i.tcgdex_id))];
+console.log(`${items.length} cartes suivies, ${ids.length} fiches TCGdex à interroger.`);
+
+// Interrogation de TCGdex, 4 requêtes à la fois pour rester raisonnable.
+const cards = new Map();
+const failures = [];
+for (let i = 0; i < ids.length; i += 4) {
+  await Promise.all(
+    ids.slice(i, i + 4).map(async (id) => {
+      try {
+        const card = await fetchCard(id);
+        cards.set(id, card.pricing?.cardmarket ?? null);
+      } catch (e) {
+        failures.push(id);
+      }
+    })
+  );
+}
+
+const rows = [];
+let withoutPrice = 0;
+for (const item of items) {
+  const price = pickPrice(cards.get(item.tcgdex_id), item.variant);
+  if (!price) {
+    withoutPrice++;
+    continue;
+  }
+  if (latest.get(item.id) === price.value) continue;
+  rows.push({
+    item_id: item.id,
+    user_id: item.user_id,
+    date: today,
+    value: price.value,
+    low: price.low,
+    avg30: price.avg30,
+    source: 'tcgdex',
+  });
+}
+
+for (let i = 0; i < rows.length; i += 500) {
+  const res = await fetch(`${URL}/rest/v1/price_history?on_conflict=item_id,date,source`, {
+    method: 'POST',
+    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+    body: JSON.stringify(rows.slice(i, i + 500)),
+  });
+  if (!res.ok) throw new Error(`Écriture des prix : ${res.status} ${await res.text()}`);
+}
+
+console.log(`${rows.length} prix modifiés enregistrés.`);
+console.log(`${withoutPrice} cartes sans prix Cardmarket dans TCGdex.`);
+if (failures.length) {
+  console.log(`${failures.length} fiches TCGdex en erreur : ${failures.join(', ')}`);
+  if (failures.length === ids.length && ids.length > 0) process.exit(1);
+}

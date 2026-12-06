@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Ma collection Pokémon</title>
+  <meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#16171a" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <h1 id="title">Ma collection</h1>
+    <button id="logout" class="link" hidden>Déconnexion</button>
+  </header>
+  <main id="app" aria-live="polite"><p class="muted center">Chargement…</p></main>
+  <nav id="nav" class="bottom" hidden>
+    <a href="#/" data-route="">Accueil</a>
+    <a href="#/catalogue" data-route="catalogue">Catalogue</a>
+    <a href="#/ajouter" data-route="ajouter" class="add">+ Ajouter</a>
+    <a href="#/donnees" data-route="donnees">Données</a>
+  </nav>
+  <div id="toast" role="status" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
