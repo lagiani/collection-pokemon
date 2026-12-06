@@ -277,6 +277,7 @@ async function viewDashboard() {
     } else unvalued++;
   }
   const gain = costCovered - cost;
+  const stale = items.filter(staleNote).sort((a, b) => (a.current?.date ?? '') .localeCompare(b.current?.date ?? ''));
   const top = items.filter((i) => i.current).sort((a, b) => b.current.value * b.quantity - a.current.value * a.quantity).slice(0, 5);
 
   app.innerHTML = `
@@ -292,6 +293,11 @@ async function viewDashboard() {
       ${cost > 0 ? `<div class="card small">Sur les éléments dont tu as saisi le prix d'achat : payé ${eur(cost)}, valeur ${eur(costCovered)},
         <strong class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${eur(gain)}</strong></div>` : ''}
     </section>
+    ${stale.length ? `<details class="card reminder">
+      <summary><strong>${stale.length} valeur${stale.length > 1 ? 's' : ''} à mettre à jour</strong>
+        <span class="muted small">: saisie${stale.length > 1 ? 's' : ''} à la main il y a plus de 3 mois, ou absente${stale.length > 1 ? 's' : ''}</span></summary>
+      ${itemList(stale, staleNote)}
+    </details>` : ''}
     <h2>Répartition de la valeur</h2>
     <div class="seg" id="splits">${Object.keys(SPLITS).map((k) => `<button aria-pressed="${k === currentSplit}">${k}</button>`).join('')}</div>
     <div class="card" id="donut"></div>
@@ -300,7 +306,7 @@ async function viewDashboard() {
     <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
     <h2>Les plus précieux</h2>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
-    <p class="muted small">Valeurs : prix de tendance Cardmarket (via TCGdex pour les cartes, guide de prix Cardmarket pour le scellé associé à un produit), valeur saisie à la main sinon.</p>`;
+    <p class="muted small">Valeurs : prix de tendance Cardmarket (via TCGdex pour les cartes, guide de prix Cardmarket pour le scellé associé à un produit), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
   hydrateThumbs();
 
   const drawDonut = () => donutChart(document.getElementById('donut'), SPLITS[currentSplit](items));
@@ -332,6 +338,16 @@ async function viewDashboard() {
   drawChart();
 }
 
+// Rappel : valeur manuelle de plus de 3 mois, ou aucune valeur
+const STALE_DAYS = 90;
+const frDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('fr-FR');
+function staleNote(i) {
+  if (!i.current) return 'aucune valeur';
+  if (i.current.source !== 'manuel' || i.current.date >= daysAgo(STALE_DAYS)) return null;
+  const months = Math.floor((Date.now() - Date.parse(i.current.date)) / (30.44 * 864e5));
+  return `valeur manuelle du ${frDate(i.current.date)} (${months} mois)`;
+}
+
 function describe(i) {
   const parts = [];
   if (i.set_name) parts.push(i.set_name);
@@ -343,13 +359,13 @@ function describe(i) {
   return parts.join(' · ');
 }
 
-function itemList(items) {
+function itemList(items, note = null) {
   return `<ul class="list">${items.map((i) => `
     <li><a href="#/item/${i.id}">
       ${i.image_url ? `<img class="thumb" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb'}))" alt="" src="${esc(imgUrl(i.image_url))}">`
         : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}">${CATEGORIES[i.category]}</span>`}
       <span><span class="name">${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
-        <span class="sub">${esc(describe(i))}</span></span>
+        <span class="sub">${esc(describe(i))}</span>${note ? `<br><span class="sub stale">${esc(note(i))}</span>` : ''}</span>
       <span class="price">${i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
     </a></li>`).join('')}</ul>`;
 }
@@ -713,6 +729,7 @@ async function viewItem(id) {
       </div>
       ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : 'tendance Cardmarket'} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
+    ${staleNote(i) && cur ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
     <h2>Ajouter une valeur manuelle</h2>
