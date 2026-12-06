@@ -28,9 +28,19 @@ function toast(msg, ms = 2600) {
   toast.timer = setTimeout(() => (t.hidden = true), ms);
 }
 
+// Images TCGdex : adresse de base sans extension ; autres images (TCGplayer) : adresse complète
 function imgUrl(base, quality = 'low') {
-  return base ? `${base}/${quality}.webp` : null;
+  if (!base) return null;
+  return /\.(jpe?g|png|webp)(\?|$)/i.test(base) ? base : `${base}/${quality}.webp`;
 }
+
+// Fiche TCGplayer (= PokemonPriceTracker) : accepte un numéro ou une adresse …/product/123456
+const parseTcgplayerId = (v) => {
+  const s = String(v ?? '').trim();
+  const m = s.match(/product\/(\d+)/) ?? s.match(/^(\d+)$/);
+  return m ? Number(m[1]) : null;
+};
+const tcgplayerImage = (id) => (id ? `https://tcgplayer-cdn.tcgplayer.com/product/${id}_in_400x400.jpg` : null);
 
 // ---------------------------------------------------------------------------
 // Supabase
@@ -163,7 +173,7 @@ function sealedType(p) {
   return PRODUCT_TYPES.includes(p.type) ? p.type : 'Autre';
 }
 const sealedPrice = (p) => (p?.trend ? { value: p.trend, low: p.low ?? null, avg30: null } : null);
-const SOURCE_LABEL = { tcgdex: 'Cardmarket', cardmarket: 'Cardmarket', manuel: 'Manuel' };
+const SOURCE_LABEL = { tcgdex: 'Cardmarket', cardmarket: 'Cardmarket', psa: 'Ventes PSA (eBay US)', manuel: 'Manuel' };
 
 // ---------------------------------------------------------------------------
 // Routeur
@@ -516,7 +526,10 @@ async function showItemForm(body, item, card = null) {
             ? `<div><label for="f-cond">État</label><select id="f-cond" name="condition"><option value="">—</option>${options(CONDITIONS, item.condition ?? 'Near Mint')}</select></div>`
             : `<div><label for="f-grader">Société de gradation</label><select id="f-grader" name="grader">${options(GRADERS, item.grader)}</select></div>`}
         </div>
-        ${cat === 'gradee' ? `<div><label for="f-grade">Note</label><input id="f-grade" name="grade" inputmode="decimal" value="${esc(item.grade ?? '')}" placeholder="ex. 10"></div>` : ''}`}
+        ${cat === 'gradee' ? `<div><label for="f-grade">Note</label><input id="f-grade" name="grade" inputmode="decimal" value="${esc(item.grade ?? '')}" placeholder="ex. 10"></div>
+        <div><label for="f-tcgp">Fiche TCGplayer, pour le prix PSA automatique (facultatif)</label>
+          <input id="f-tcgp" name="tcgplayer_id" inputmode="url" autocomplete="off" value="${esc(item.tcgplayer_id ?? '')}" placeholder="numéro ou adresse tcgplayer.com/product/…">
+          <p class="small muted" style="margin:4px 0 0">PSA uniquement, cartes anglaises ou japonaises. Cherche la carte sur tcgplayer.com et colle l'adresse de sa page. Le prix arrive au relevé suivant (chaque matin).</p></div>` : ''}`}
       <div class="row2">
         <div><label for="f-lang">Langue</label><select id="f-lang" name="language">${options(LANGUAGES, item.language ?? 'FR')}</select></div>
         <div><label for="f-qty">Quantité</label><input id="f-qty" name="quantity" type="number" min="1" step="1" value="${item.quantity ?? 1}"></div>
@@ -628,6 +641,12 @@ async function showItemForm(body, item, card = null) {
         notes: f.get('notes')?.trim() || null,
       };
       if (cat === 'scelle') row.cardmarket_id = cmId;
+      if (cat === 'gradee') {
+        const raw = f.get('tcgplayer_id')?.trim();
+        row.tcgplayer_id = parseTcgplayerId(raw);
+        if (raw && !row.tcgplayer_id) throw new Error('fiche TCGplayer illisible : colle le numéro ou l\'adresse de la page produit');
+        if (!row.image_url || /tcgplayer-cdn/.test(row.image_url)) row.image_url = tcgplayerImage(row.tcgplayer_id);
+      }
       const file = f.get('photo');
       if (file && file.size) row.photo_path = await uploadPhoto(file);
 
@@ -692,7 +711,7 @@ async function viewItem(id) {
         <div class="tile"><div class="label">Total (×${i.quantity})</div><div class="val">${cur ? eur(cur.value * i.quantity) : '—'}</div></div>
         <div class="tile"><div class="label">Plus-value</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div></div>
       </div>
-      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : 'tendance Cardmarket'} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
+      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : 'tendance Cardmarket'} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
@@ -716,6 +735,7 @@ async function viewItem(id) {
       ${i.condition ? `<dt>État</dt><dd>${esc(i.condition)}</dd>` : ''}
       ${i.purchase_price != null ? `<dt>Prix d'achat</dt><dd>${eur(i.purchase_price)} l'unité${i.purchase_date ? ` le ${new Date(i.purchase_date + 'T00:00:00').toLocaleDateString('fr-FR')}` : ''}</dd>` : ''}
       ${i.tcgdex_id ? `<dt>Référence</dt><dd>${esc(i.tcgdex_id)}</dd>` : ''}
+      ${i.tcgplayer_id ? `<dt>Fiche TCGplayer</dt><dd><a href="https://www.tcgplayer.com/product/${Number(i.tcgplayer_id)}" target="_blank" rel="noopener">${Number(i.tcgplayer_id)}</a></dd>` : ''}
       ${i.notes ? `<dt>Notes</dt><dd>${esc(i.notes)}</dd>` : ''}
     </dl>
     ${photo ? `<h2>Ma photo</h2><img class="big" onerror="this.remove()" alt="Photo personnelle" src="${esc(photo)}">` : ''}
@@ -769,7 +789,7 @@ async function viewEdit(id) {
 // Import / export
 // ---------------------------------------------------------------------------
 const CSV_COLUMNS = ['categorie', 'nom', 'tcgdex_id', 'extension', 'numero', 'variante', 'langue', 'etat',
-  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id'];
+  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id', 'tcgplayer_id'];
 
 function parseCSV(text) {
   const sep = (text.split('\n')[0].match(/;/g) || []).length >= (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
@@ -815,7 +835,7 @@ async function viewData() {
     <div class="card stack">
       <p class="small">Fichier CSV (séparateur « ; » ou « , ») avec une ligne d'en-tête. Colonnes reconnues :</p>
       <p class="small muted">${CSV_COLUMNS.join(' ; ')}</p>
-      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle.</p>
+      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle. « tcgplayer_id » (gradée PSA anglaise ou japonaise) active le prix PSA automatique.</p>
       <input type="file" id="csv" accept=".csv,text/csv,text/plain">
       <div id="importlog" class="small"></div>
     </div>
@@ -837,7 +857,7 @@ async function viewData() {
     for (const i of items) {
       lines.push([i.category, i.name, i.tcgdex_id, i.set_name, i.card_number, i.variant, i.language, i.condition,
         i.grader, i.grade, i.product_type, i.quantity, i.purchase_price, i.purchase_date, i.current?.value, i.notes,
-        i.cardmarket_id, i.current?.date, i.current?.source].map(csvCell).join(';'));
+        i.cardmarket_id, i.tcgplayer_id, i.current?.date, i.current?.source].map(csvCell).join(';'));
     }
     download(`collection-${today()}.csv`, '﻿' + lines.join('\n'), 'text/csv');
   });
@@ -902,6 +922,11 @@ async function importRow(r) {
     notes: r.notes || null,
   };
   if (product) row.cardmarket_id = product.id;
+  if (r.tcgplayer_id) {
+    row.tcgplayer_id = parseTcgplayerId(r.tcgplayer_id);
+    if (!row.tcgplayer_id) throw new Error(`fiche TCGplayer illisible « ${r.tcgplayer_id} »`);
+    row.image_url ??= tcgplayerImage(row.tcgplayer_id);
+  }
   if (!row.name) throw new Error('nom manquant');
   const { data, error } = await sb.from('items').insert(row).select('id').single();
   if (error) throw error;

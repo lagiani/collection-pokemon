@@ -1,6 +1,6 @@
 // Service worker minimal : rend l'application installable et garde l'interface
 // disponible hors ligne. Les données (Supabase, TCGdex) ne sont jamais mises en cache.
-const CACHE = 'collection-v3';
+const CACHE = 'collection-v4';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'chart.js', 'prix.js', 'config.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

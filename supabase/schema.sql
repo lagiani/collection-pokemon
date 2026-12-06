@@ -1,5 +1,5 @@
 -- Collection Pokémon : schéma de la base Supabase (relançable sans risque).
--- Supabase > SQL Editor > New query : coller, puis Run. Trois blocs, exécutables ensemble ou séparément.
+-- Supabase > SQL Editor > New query : coller, puis Run. Blocs exécutables ensemble ou séparément.
 
 -- 1. Tables
 create table if not exists public.items (id uuid primary key default gen_random_uuid(), user_id uuid not null default auth.uid() references auth.users(id) on delete cascade, category text not null check (category in ('carte','gradee','scelle')), name text not null, tcgdex_id text, set_name text, card_number text, language text not null default 'FR', variant text, condition text, grader text, grade text, product_type text, quantity integer not null default 1 check (quantity > 0), purchase_price numeric(10,2), purchase_date date, image_url text, photo_path text, notes text, created_at timestamptz not null default now(), updated_at timestamptz not null default now());
@@ -39,3 +39,12 @@ alter table public.price_history drop constraint if exists price_history_source_
 alter table public.price_history add constraint price_history_source_check check (source in ('tcgdex', 'manuel', 'cardmarket'));
 create or replace view public.latest_auto_price with (security_invoker = true) as select distinct on (item_id) item_id, value, date from public.price_history where source in ('tcgdex', 'cardmarket') order by item_id, date desc;
 grant select on public.latest_auto_price to authenticated, service_role;
+
+-- 6. Cartes gradées PSA : identifiant TCGplayer (fiche PokemonPriceTracker) et prix des ventes PSA
+alter table public.items add column if not exists tcgplayer_id integer;
+alter table public.price_history add column if not exists sales integer;
+alter table public.price_history drop constraint if exists price_history_source_check;
+alter table public.price_history add constraint price_history_source_check check (source in ('tcgdex', 'manuel', 'cardmarket', 'psa'));
+create or replace view public.latest_auto_price with (security_invoker = true) as select distinct on (item_id) item_id, value, date from public.price_history where source in ('tcgdex', 'cardmarket', 'psa') order by item_id, date desc;
+create or replace view public.item_values with (security_invoker = true) as select distinct on (item_id) item_id, value, low, avg30, date, source, sales from public.price_history order by item_id, date desc, (source = 'manuel') desc;
+grant select on public.latest_auto_price, public.item_values to authenticated, service_role;
