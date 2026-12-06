@@ -25,3 +25,10 @@ create policy "prix_proprietaire" on public.price_history for all using (user_id
 insert into storage.buckets (id, name, public) values ('photos', 'photos', false) on conflict (id) do nothing;
 drop policy if exists "photos_proprietaire" on storage.objects;
 create policy "photos_proprietaire" on storage.objects for all to authenticated using (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text) with check (bucket_id = 'photos' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- 4. Droits d'accès des rôles de l'API (les nouveaux projets Supabase ne les accordent plus automatiquement)
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.items, public.price_history to authenticated, service_role;
+grant select on public.item_values, public.latest_auto_price to authenticated, service_role;
+grant usage, select on all sequences in schema public to authenticated, service_role;
+grant execute on function public.collection_history(date, integer) to authenticated, service_role;
