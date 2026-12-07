@@ -28,11 +28,31 @@ function toast(msg, ms = 2600) {
   toast.timer = setTimeout(() => (t.hidden = true), ms);
 }
 
-// Images TCGdex : adresse de base sans extension ; autres images (TCGplayer) : adresse complète
+// Images TCGdex : adresse de base sans extension, à compléter ; toute autre image
+// (TCGplayer, adresse collée par l'utilisateur) : adresse complète, utilisée telle quelle.
+const isTcgdexImage = (u) => /^https:\/\/assets\.tcgdex\.net\//.test(u ?? '') && !/\.(jpe?g|png|webp)(\?|$)/i.test(u);
+const isAutoImage = (u) => isTcgdexImage(u) || /tcgplayer-cdn\.tcgplayer\.com/.test(u ?? '');
 function imgUrl(base, quality = 'low') {
   if (!base) return null;
-  return /\.(jpe?g|png|webp)(\?|$)/i.test(base) ? base : `${base}/${quality}.webp`;
+  return isTcgdexImage(base) ? `${base}/${quality}.webp` : base;
 }
+// Adresse d'image collée : https uniquement (une image http ne s'afficherait pas dans l'application)
+function parseImageUrl(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return null;
+  let u;
+  try { u = new URL(s); } catch { u = null; }
+  if (!u || u.protocol !== 'https:') throw new Error('adresse de l\'image illisible : elle doit commencer par https://');
+  return u.href;
+}
+// Vignette dont l'image ne s'affiche pas (site qui bloque, image supprimée) : photo personnelle, sinon case vide
+window.thumbFail = async (el) => {
+  el.onerror = null;
+  const path = el.dataset.photo;
+  const url = path ? await photoUrl(path) : null;
+  if (url && el.isConnected) { el.src = url; return; }
+  el.replaceWith(Object.assign(document.createElement('span'), { className: 'thumb' }));
+};
 
 // Fiche TCGplayer (= PokemonPriceTracker) : accepte un numéro ou une adresse …/product/123456
 const parseTcgplayerId = (v) => {
@@ -362,7 +382,7 @@ function describe(i) {
 function itemList(items, note = null) {
   return `<ul class="list">${items.map((i) => `
     <li><a href="#/item/${i.id}">
-      ${i.image_url ? `<img class="thumb" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb'}))" alt="" src="${esc(imgUrl(i.image_url))}">`
+      ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
         : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}">${CATEGORIES[i.category]}</span>`}
       <span><span class="name">${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
         <span class="sub">${esc(describe(i))}</span>${note ? `<br><span class="sub stale">${esc(note(i))}</span>` : ''}</span>
@@ -517,7 +537,7 @@ async function showItemForm(body, item, card = null) {
 
   body.innerHTML = `
     <form id="itemform" class="stack">
-      ${imgSrc ? `<img class="big" onerror="this.remove()" alt="${esc(defaults.name)}" src="${esc(imgSrc)}">`
+      ${imgSrc ? `<img class="big" referrerpolicy="no-referrer" onerror="this.remove()" alt="${esc(defaults.name)}" src="${esc(imgSrc)}">`
         : card ? '<div class="bignoimg">Pas d\'image officielle</div>' : ''}
       ${card ? `<div class="notice">Vérifie que c'est bien ta carte : <strong>${esc(card.name)}</strong>, ${esc(card.set?.name)} ${esc(defaults.card_number)}${card.rarity ? ` · ${esc(card.rarity)}` : ''}.</div>` : ''}
       <div><label for="f-name">Nom</label><input id="f-name" name="name" required value="${esc(defaults.name)}"></div>
@@ -558,6 +578,10 @@ async function showItemForm(body, item, card = null) {
       ${!editing && !autoPriced ? `<div id="valbox"><label for="f-val">Valeur actuelle unitaire (€)</label><input id="f-val" name="value" inputmode="decimal" placeholder="Ta propre estimation"></div>` : ''}
       ${autoPriced && !editing ? `<p class="muted small">Si la langue n'est pas FR ou l'état pas Near Mint, le prix Cardmarket reste une référence générale : tu pourras ajouter une valeur manuelle depuis la fiche.</p>` : ''}
       <div><label for="f-photo">Photo personnelle (facultatif)</label><input id="f-photo" name="photo" type="file" accept="image/*"></div>
+      <div><label for="f-img">Adresse de l'image (facultatif)</label>
+        <input id="f-img" name="image_custom" type="url" inputmode="url" autocomplete="off" value="${esc(isAutoImage(item.image_url) ? '' : item.image_url ?? '')}" placeholder="https://…">
+        <p class="small muted" style="margin:4px 0 0">Sur un site, appui long sur l'image du produit, « Copier l'adresse de l'image », puis colle-la ici. Elle remplace l'image officielle ; laisse vide pour garder celle-ci.</p>
+        <div id="imgprev" class="small"></div></div>
       <div><label for="f-notes">Notes</label><textarea id="f-notes" name="notes" rows="2">${esc(item.notes ?? '')}</textarea></div>
       <button class="primary" type="submit">${editing ? 'Enregistrer les modifications' : 'Ajouter à ma collection'}</button>
       ${editing ? `<button class="secondary" type="button" id="cancel">Annuler</button>` : ''}
@@ -632,6 +656,26 @@ async function showItemForm(body, item, card = null) {
     });
   }
 
+  // Aperçu de l'image collée, pour voir tout de suite si le site autorise son affichage
+  const imgInput = document.getElementById('f-img');
+  const showPreview = () => {
+    const box = document.getElementById('imgprev');
+    let url = null;
+    try { url = parseImageUrl(imgInput.value); } catch (err) { box.innerHTML = `<p class="down">${esc(err.message)}</p>`; return; }
+    if (!url) { box.innerHTML = ''; return; }
+    box.innerHTML = '<p class="muted">Chargement de l\'aperçu…</p>';
+    const im = new Image();
+    im.referrerPolicy = 'no-referrer';
+    im.className = 'preview';
+    im.alt = 'Aperçu';
+    im.onload = () => { box.innerHTML = ''; box.append(im); };
+    im.onerror = () => { box.innerHTML = '<p class="down">Cette image ne s\'affiche pas : le site bloque peut-être son affichage ailleurs, ou ce n\'est pas l\'adresse d\'une image. Essaie un autre site, ou ta photo personnelle.</p>'; };
+    im.src = url;
+  };
+  imgInput.addEventListener('change', showPreview);
+  imgInput.addEventListener('paste', () => setTimeout(showPreview, 0));
+  if (imgInput.value) showPreview();
+
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = form.querySelector('button[type=submit]');
@@ -653,9 +697,10 @@ async function showItemForm(body, item, card = null) {
         quantity: Math.max(1, parseInt(f.get('quantity')) || 1),
         purchase_price: num(f.get('purchase_price')),
         purchase_date: f.get('purchase_date') || null,
-        image_url: defaults.image_url,
+        image_url: isAutoImage(defaults.image_url) ? defaults.image_url : null,
         notes: f.get('notes')?.trim() || null,
       };
+      const customImg = parseImageUrl(f.get('image_custom'));
       if (cat === 'scelle') row.cardmarket_id = cmId;
       if (cat === 'gradee') {
         const raw = f.get('tcgplayer_id')?.trim();
@@ -663,6 +708,7 @@ async function showItemForm(body, item, card = null) {
         if (raw && !row.tcgplayer_id) throw new Error('fiche TCGplayer illisible : colle le numéro ou l\'adresse de la page produit');
         if (!row.image_url || /tcgplayer-cdn/.test(row.image_url)) row.image_url = tcgplayerImage(row.tcgplayer_id);
       }
+      if (customImg) row.image_url = customImg;
       const file = f.get('photo');
       if (file && file.size) row.photo_path = await uploadPhoto(file);
 
@@ -717,7 +763,7 @@ async function viewItem(id) {
 
   app.innerHTML = `
     <div class="stack">
-      ${img ? `<img class="big" onerror="this.remove()" alt="${esc(i.name)}" src="${esc(img)}">` : ''}
+      ${img ? `<img class="big" referrerpolicy="no-referrer" onerror="${photo ? `this.onerror=null;this.src='${esc(photo)}'` : 'this.remove()'}" alt="${esc(i.name)}" src="${esc(img)}">` : ''}
       <div>
         <h2 style="margin:0">${esc(i.name)}</h2>
         <div class="muted">${esc(describe(i))}</div>
@@ -806,7 +852,7 @@ async function viewEdit(id) {
 // Import / export
 // ---------------------------------------------------------------------------
 const CSV_COLUMNS = ['categorie', 'nom', 'tcgdex_id', 'extension', 'numero', 'variante', 'langue', 'etat',
-  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id', 'tcgplayer_id'];
+  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id', 'tcgplayer_id', 'image'];
 
 function parseCSV(text) {
   const sep = (text.split('\n')[0].match(/;/g) || []).length >= (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
@@ -852,7 +898,7 @@ async function viewData() {
     <div class="card stack">
       <p class="small">Fichier CSV (séparateur « ; » ou « , ») avec une ligne d'en-tête. Colonnes reconnues :</p>
       <p class="small muted">${CSV_COLUMNS.join(' ; ')}</p>
-      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle. « tcgplayer_id » (gradée PSA anglaise ou japonaise) active le prix PSA automatique.</p>
+      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle. « tcgplayer_id » (gradée PSA anglaise ou japonaise) active le prix PSA automatique. « image » : adresse https d'une image, si l'image officielle manque.</p>
       <input type="file" id="csv" accept=".csv,text/csv,text/plain">
       <div id="importlog" class="small"></div>
     </div>
@@ -874,7 +920,7 @@ async function viewData() {
     for (const i of items) {
       lines.push([i.category, i.name, i.tcgdex_id, i.set_name, i.card_number, i.variant, i.language, i.condition,
         i.grader, i.grade, i.product_type, i.quantity, i.purchase_price, i.purchase_date, i.current?.value, i.notes,
-        i.cardmarket_id, i.tcgplayer_id, i.current?.date, i.current?.source].map(csvCell).join(';'));
+        i.cardmarket_id, i.tcgplayer_id, isAutoImage(i.image_url) ? '' : i.image_url, i.current?.date, i.current?.source].map(csvCell).join(';'));
     }
     download(`collection-${today()}.csv`, '﻿' + lines.join('\n'), 'text/csv');
   });
@@ -944,6 +990,7 @@ async function importRow(r) {
     if (!row.tcgplayer_id) throw new Error(`fiche TCGplayer illisible « ${r.tcgplayer_id} »`);
     row.image_url ??= tcgplayerImage(row.tcgplayer_id);
   }
+  if (r.image) row.image_url = parseImageUrl(r.image);
   if (!row.name) throw new Error('nom manquant');
   const { data, error } = await sb.from('items').insert(row).select('id').single();
   if (error) throw error;
