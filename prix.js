@@ -36,8 +36,15 @@ export function round2(n) {
   return Math.round(n * 100) / 100;
 }
 
-export async function fetchCard(id) {
-  const res = await fetch(`${TCGDEX}/cards/${encodeURIComponent(id)}`);
-  if (!res.ok) throw new Error(`TCGdex ${res.status} pour ${id}`);
-  return res.json();
+// TCGdex a parfois des pannes de quelques secondes (« no available server ») :
+// on retente jusqu'à 3 fois, sauf si la carte n'existe pas (404).
+export async function fetchCard(id, delays = [1500, 4000, 10000]) {
+  for (let attempt = 0; ; attempt++) {
+    let res = null;
+    try { res = await fetch(`${TCGDEX}/cards/${encodeURIComponent(id)}`); } catch (e) { if (attempt >= delays.length) throw e; }
+    if (res?.ok) return res.json();
+    if (res && res.status < 500 && res.status !== 429) throw new Error(`TCGdex ${res.status} pour ${id}`);
+    if (attempt >= delays.length) throw new Error(`TCGdex ${res?.status ?? 'injoignable'} pour ${id}`);
+    await new Promise((r) => setTimeout(r, delays[attempt]));
+  }
 }
