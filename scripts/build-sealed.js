@@ -7,13 +7,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fetchRetry, fetchJson } from './net.js';
 
 const CM = 'https://downloads.s3.cardmarket.com/productCatalog';
 const TCGDEX = 'https://api.tcgdex.net/v2';
 const OUT = path.join(path.dirname(new URL(import.meta.url).pathname), '..', 'data', 'scelle.json');
 
 export async function downloadPriceGuide() {
-  const res = await fetch(`${CM}/priceGuide/price_guide_6.json`);
+  const res = await fetchRetry(`${CM}/priceGuide/price_guide_6.json`);
   if (!res.ok) throw new Error(`Guide de prix Cardmarket : ${res.status}`);
   const data = await res.json();
   return new Map(data.priceGuides.map((g) => [g.idProduct, g]));
@@ -62,7 +63,7 @@ const TERMS_FR = [
 // Noms d'extensions anglais -> français, d'après TCGdex
 async function setTranslations() {
   const [en, fr] = await Promise.all(
-    ['en', 'fr'].map((l) => fetch(`${TCGDEX}/${l}/sets`).then((r) => r.json()))
+    ['en', 'fr'].map((l) => fetchJson(`${TCGDEX}/${l}/sets`))
   );
   const frById = new Map(fr.map((s) => [s.id, s.name]));
   const pairs = [];
@@ -82,10 +83,7 @@ function escapeRx(s) {
 
 async function main() {
   const [catalog, guide, sets] = await Promise.all([
-    fetch(`${CM}/productList/products_nonsingles_6.json`).then((r) => {
-      if (!r.ok) throw new Error(`Catalogue Cardmarket : ${r.status}`);
-      return r.json();
-    }),
+    fetchJson(`${CM}/productList/products_nonsingles_6.json`),
     downloadPriceGuide(),
     setTranslations(),
   ]);

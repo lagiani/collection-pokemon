@@ -25,10 +25,14 @@ jobs:
           node-version: 20
 
       # Catalogue Cardmarket du scellé (prix du jour, noms traduits) utilisé par l'application
+      # En cas de panne d'une source, on garde le catalogue de la veille et le relevé continue
       - name: Mettre à jour le catalogue du scellé
+        id: catalogue
+        continue-on-error: true
         run: node scripts/build-sealed.js
 
       - name: Publier le catalogue
+        if: steps.catalogue.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

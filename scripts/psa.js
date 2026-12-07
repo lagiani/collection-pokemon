@@ -4,6 +4,8 @@
 // taux de référence de la Banque centrale européenne.
 // Offre gratuite : 100 crédits par jour ; une carte avec ses ventes gradées en coûte 2 à 4.
 
+import { fetchRetry } from './net.js';
+
 const API = 'https://www.pokemonpricetracker.com/api/v2/cards';
 const ECB = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
 const MIN_SALES = 3;          // en dessous, le prix médian ne veut pas dire grand-chose
@@ -12,7 +14,7 @@ const CREDIT_RESERVE = 4;     // on s'arrête avant d'épuiser le quota du jour
 
 // Nombre de dollars pour 1 euro, d'après la BCE
 export async function usdPerEur() {
-  const res = await fetch(ECB);
+  const res = await fetchRetry(ECB);
   if (!res.ok) throw new Error(`Taux BCE : ${res.status}`);
   const m = (await res.text()).match(/currency=['"]USD['"]\s+rate=['"]([\d.]+)['"]/);
   if (!m) throw new Error('Taux BCE : USD introuvable');
@@ -44,7 +46,7 @@ export async function fetchPsaPrices(items, apiKey, rate) {
     if (!cache.has(ck)) {
       if (remaining < CREDIT_RESERVE) { skipped.push([item, 'quota du jour atteint']); continue; }
       const url = `${API}?tcgPlayerId=${encodeURIComponent(item.tcgplayer_id)}&includeEbay=true&language=${lang}`;
-      const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+      const res = await fetchRetry(url, { headers: { Authorization: `Bearer ${apiKey}` } });
       const left = Number(res.headers.get('x-ratelimit-daily-remaining'));
       if (Number.isFinite(left)) remaining = left;
       if (res.status === 401 || res.status === 403) throw new Error(`PokemonPriceTracker : clé refusée (${res.status})`);

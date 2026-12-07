@@ -6,6 +6,7 @@
 import { pickPrice, pickGuidePrice, fetchCard } from '../prix.js';
 import { downloadPriceGuide } from './build-sealed.js';
 import { fetchPsaPrices, usdPerEur, isPsa } from './psa.js';
+import { fetchRetry } from './net.js';
 
 const URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -23,7 +24,7 @@ async function selectAll(path) {
   const rows = [];
   const page = 1000;
   for (let from = 0; ; from += page) {
-    const res = await fetch(`${URL}/rest/v1/${path}`, {
+    const res = await fetchRetry(`${URL}/rest/v1/${path}`, {
       headers: { ...headers, Range: `${from}-${from + page - 1}` },
     });
     if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
@@ -51,19 +52,29 @@ const ids = [...new Set(items.map((i) => i.tcgdex_id))];
 console.log(`${items.length} cartes suivies, ${ids.length} fiches TCGdex à interroger.`);
 
 // Interrogation de TCGdex, 4 requêtes à la fois pour rester raisonnable.
+// Les fiches en erreur sont retentées jusqu'à 3 fois, après une pause croissante.
 const cards = new Map();
-const failures = [];
-for (let i = 0; i < ids.length; i += 4) {
-  await Promise.all(
-    ids.slice(i, i + 4).map(async (id) => {
-      try {
-        const card = await fetchCard(id);
-        cards.set(id, card.pricing?.cardmarket ?? null);
-      } catch (e) {
-        failures.push(id);
-      }
-    })
-  );
+let failures = ids;
+for (const pause of [0, 10000, 30000, 90000]) {
+  if (!failures.length) break;
+  if (pause) {
+    console.log(`${failures.length} fiches TCGdex en erreur, nouvel essai dans ${pause / 1000} s`);
+    await new Promise((r) => setTimeout(r, pause));
+  }
+  const todo = failures;
+  failures = [];
+  for (let i = 0; i < todo.length; i += 4) {
+    await Promise.all(
+      todo.slice(i, i + 4).map(async (id) => {
+        try {
+          const card = await fetchCard(id);
+          cards.set(id, card.pricing?.cardmarket ?? null);
+        } catch (e) {
+          failures.push(id);
+        }
+      })
+    );
+  }
 }
 
 const rows = [];
