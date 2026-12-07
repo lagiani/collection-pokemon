@@ -939,21 +939,41 @@ async function viewData() {
     const log = document.getElementById('importlog');
     const rows = parseCSV((await file.text()).replace(/^﻿/, ''));
     if (!confirm(`Importer ${rows.length} ligne(s) ?`)) return;
-    let ok = 0;
+    let ok = 0, skipped = 0;
     const errors = [];
+    // Lignes déjà présentes (même référence, langue et variante) : ignorées, pour pouvoir
+    // réimporter un fichier après une erreur sans créer de doublons.
+    const existing = new Set();
+    const remember = (k) => { if (k) { existing.add(k.base); if (k.full) existing.add(k.full); } };
+    (await loadItems(true)).forEach((i) => remember(importKeys(i)));
     for (const [n, r] of rows.entries()) {
       log.textContent = `Import ${n + 1}/${rows.length}…`;
+      const k = importKeys(r);
+      if (k && existing.has(k.full ?? k.base)) { skipped++; continue; }
       try {
-        await importRow(r);
+        const variant = await importRow(r);
+        if (k) remember({ base: k.base, full: `${k.base}|${variant ?? ''}` });
         ok++;
       } catch (err) {
         errors.push(`Ligne ${n + 2} (${r.nom || r.tcgdex_id || '?'}) : ${err.message ?? err}`);
       }
     }
     invalidate();
-    log.innerHTML = `<p><strong>${ok}</strong> ligne(s) importée(s).</p>${errors.length ? `<p class="down">${errors.length} erreur(s) :</p><ul>${errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
+    log.innerHTML = `<p><strong>${ok}</strong> ligne(s) importée(s).${skipped ? ` ${skipped} déjà présente(s), ignorée(s).` : ''}</p>${errors.length ? '<p>Tu peux réimporter le même fichier : seules les lignes manquantes seront ajoutées.</p>' : ''}${errors.length ? `<p class="down">${errors.length} erreur(s) :</p><ul>${errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
     e.target.value = '';
   });
+}
+
+// Clés de doublon : référence TCGdex, Cardmarket ou TCGplayer (+ note pour les gradées) et langue,
+// avec et sans la variante (une même carte peut être présente en normale et en reverse).
+// x : une ligne de CSV (colonnes françaises) ou un élément de la base (colonnes anglaises).
+function importKeys(x) {
+  const ref = x.tcgdex_id ? `t:${x.tcgdex_id}` : x.cardmarket_id ? `c:${x.cardmarket_id}` : x.tcgplayer_id ? `p:${x.tcgplayer_id}:${x.note_grade ?? x.grade ?? ''}` : null;
+  if (!ref) return null;
+  const cat = String(x.categorie ?? x.category ?? 'carte').toLowerCase().replace('gradée', 'gradee').replace('scellé', 'scelle');
+  const base = [cat, ref, String(x.langue ?? x.language ?? 'FR').toUpperCase()].join('|');
+  const variant = x.variante ?? x.variant;
+  return { base, full: variant ? `${base}|${variant}` : null };
 }
 
 async function importRow(r) {
@@ -1005,6 +1025,7 @@ async function importRow(r) {
     const { error: e2 } = await sb.from('price_history').insert(prices);
     if (e2) throw e2;
   }
+  return row.variant;
 }
 
 // ---------------------------------------------------------------------------
