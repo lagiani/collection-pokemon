@@ -180,3 +180,4 @@ table.simple td.num, table.simple th.num { text-align: right; }
 .reminder summary { cursor: pointer; list-style-position: outside; margin-left: 16px; }
 .reminder .list { margin-top: 8px; }
 .list .stale { color: var(--down); }
+#imgprev .preview { display: block; max-width: 140px; max-height: 180px; margin-top: 8px; border-radius: 8px; border: 1px solid var(--line); }
