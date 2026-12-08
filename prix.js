@@ -23,11 +23,12 @@ export function pickPrice(cardmarket, variant) {
   };
 }
 
-// Prix d'un produit du guide de prix Cardmarket (produits scellés) : tendance, à défaut moyenne.
+// Prix d'un produit du guide de prix Cardmarket (produits scellés).
 export function pickGuidePrice(g) {
   if (!g) return null;
   const pos = (v) => (typeof v === 'number' && v > 0 ? round2(v) : null);
-  const value = pos(g.trend) ?? pos(g.avg);
+  // Prix moyen de vente, à défaut tendance : le guide public ne publie pas les moyennes 1, 7 et 30 jours du scellé
+  const value = pos(g.avg) ?? pos(g.trend);
   if (value == null) return null;
   return { value, low: pos(g.low), avg30: pos(g.avg30) };
 }

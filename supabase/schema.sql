@@ -48,3 +48,11 @@ alter table public.price_history add constraint price_history_source_check check
 create or replace view public.latest_auto_price with (security_invoker = true) as select distinct on (item_id) item_id, value, date from public.price_history where source in ('tcgdex', 'cardmarket', 'psa') order by item_id, date desc;
 create or replace view public.item_values with (security_invoker = true) as select distinct on (item_id) item_id, value, low, avg30, date, source, sales from public.price_history order by item_id, date desc, (source = 'manuel') desc;
 grant select on public.latest_auto_price, public.item_values to authenticated, service_role;
+
+-- 7. Ajustement du prix automatique par élément (langue, état), en %.
+--    Appliqué aux prix relevés (Cardmarket, PSA), jamais aux valeurs manuelles.
+--    L'historique garde le prix brut : changer l'ajustement recalcule toute la courbe.
+alter table public.items add column if not exists price_adjust numeric(6,2) check (price_adjust > -90 and price_adjust <= 500);
+create or replace view public.item_values with (security_invoker = true) as select distinct on (ph.item_id) ph.item_id, case when ph.source <> 'manuel' and i.price_adjust is not null then round(ph.value * (1 + i.price_adjust / 100), 2)::numeric(10,2) else ph.value end as value, ph.low, ph.avg30, ph.date, ph.source, ph.sales, ph.value as raw_value from public.price_history ph join public.items i on i.id = ph.item_id order by ph.item_id, ph.date desc, (ph.source = 'manuel') desc;
+create or replace function public.collection_history(p_from date, p_step integer default 1) returns table (d date, total numeric) language sql stable security invoker as $$ select g::date as d, coalesce(sum(i.quantity * case when p.source <> 'manuel' and i.price_adjust is not null then p.value * (1 + i.price_adjust / 100) else p.value end), 0) as total from generate_series(p_from::timestamp, current_date::timestamp, make_interval(days => p_step)) g cross join public.items i cross join lateral (select ph.value, ph.source from public.price_history ph where ph.item_id = i.id and ph.date <= g::date order by ph.date desc, (ph.source = 'manuel') desc limit 1) p group by g order by g; $$;
+grant select on public.item_values to authenticated, service_role;
