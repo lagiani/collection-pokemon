@@ -15,7 +15,7 @@ const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',',
 
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
-const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'Autre'];
+const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
 const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor'];
 const GRADERS = ['PSA', 'CGC', 'PCA', 'Collect Aura', 'BGS', 'Autre'];
 const PRODUCT_TYPES = ['Coffret Dresseur d\'Élite', 'Display', 'Booster', 'Tri-pack', 'Coffret', 'Pokébox / Tin', 'Mini-tin', 'Blister', 'Autre'];
@@ -964,11 +964,13 @@ async function viewData() {
   });
 }
 
-// Clés de doublon : référence TCGdex, Cardmarket ou TCGplayer (+ note pour les gradées) et langue,
+// Clés de doublon : référence TCGdex, Cardmarket ou TCGplayer (+ note pour les gradées), à défaut le nom, et langue,
 // avec et sans la variante (une même carte peut être présente en normale et en reverse).
 // x : une ligne de CSV (colonnes françaises) ou un élément de la base (colonnes anglaises).
 function importKeys(x) {
-  const ref = x.tcgdex_id ? `t:${x.tcgdex_id}` : x.cardmarket_id ? `c:${x.cardmarket_id}` : x.tcgplayer_id ? `p:${x.tcgplayer_id}:${x.note_grade ?? x.grade ?? ''}` : null;
+  const name = String(x.nom ?? x.name ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const ref = x.tcgdex_id ? `t:${x.tcgdex_id}` : x.cardmarket_id ? `c:${x.cardmarket_id}` : x.tcgplayer_id ? `p:${x.tcgplayer_id}:${x.note_grade ?? x.grade ?? ''}`
+    : name ? `n:${name}:${x.note_grade ?? x.grade ?? ''}` : null;
   if (!ref) return null;
   const cat = String(x.categorie ?? x.category ?? 'carte').toLowerCase().replace('gradée', 'gradee').replace('scellé', 'scelle');
   const base = [cat, ref, String(x.langue ?? x.language ?? 'FR').toUpperCase()].join('|');
