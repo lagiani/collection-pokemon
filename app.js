@@ -946,8 +946,12 @@ async function viewData() {
     const existing = new Set();
     const remember = (k) => { if (k) { existing.add(k.base); if (k.full) existing.add(k.full); } };
     (await loadItems(true)).forEach((i) => remember(importKeys(i)));
+    // Garde l'écran allumé pendant l'import : un écran qui se verrouille coupe le réseau de la page.
+    let lock = null;
+    try { lock = await navigator.wakeLock?.request('screen'); } catch { /* non disponible : tant pis */ }
+    let stopped = null;
     for (const [n, r] of rows.entries()) {
-      log.textContent = `Import ${n + 1}/${rows.length}…`;
+      log.textContent = `Import ${n + 1}/${rows.length}… Garde l'appli ouverte.`;
       const k = importKeys(r);
       if (k && existing.has(k.full ?? k.base)) { skipped++; continue; }
       try {
@@ -955,9 +959,12 @@ async function viewData() {
         if (k) remember({ base: k.base, full: `${k.base}|${variant ?? ''}` });
         ok++;
       } catch (err) {
+        if (isNetErr(err)) { stopped = n + 2; break; }
         errors.push(`Ligne ${n + 2} (${r.nom || r.tcgdex_id || '?'}) : ${err.message ?? err}`);
       }
     }
+    lock?.release().catch(() => {});
+    if (stopped) errors.unshift(`Connexion perdue à la ligne ${stopped} : import arrêté. Relance le même fichier, appli ouverte et écran allumé : les lignes déjà importées seront ignorées.`);
     invalidate();
     log.innerHTML = `<p><strong>${ok}</strong> ligne(s) importée(s).${skipped ? ` ${skipped} déjà présente(s), ignorée(s).` : ''}</p>${errors.length ? '<p>Tu peux réimporter le même fichier : seules les lignes manquantes seront ajoutées.</p>' : ''}${errors.length ? `<p class="down">${errors.length} erreur(s) :</p><ul>${errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
     e.target.value = '';
@@ -976,6 +983,19 @@ function importKeys(x) {
   const base = [cat, ref, String(x.langue ?? x.language ?? 'FR').toUpperCase()].join('|');
   const variant = x.variante ?? x.variant;
   return { base, full: variant ? `${base}|${variant}` : null };
+}
+
+// Coupure réseau (écran verrouillé, appli en arrière-plan, réseau mobile instable) : on attend que la page
+// soit de nouveau visible et en ligne, puis on réessaie.
+const isNetErr = (e) => /failed to fetch|networkerror|load failed|network request failed/i.test(e?.message ?? String(e ?? ''));
+async function netRetry(fn, delays = [2000, 5000, 15000, 30000]) {
+  for (let attempt = 0; ; attempt++) {
+    let res;
+    try { res = await fn(); } catch (err) { res = { error: err }; }
+    if (!res?.error || !isNetErr(res.error) || attempt >= delays.length) return res;
+    await new Promise((ok) => setTimeout(ok, delays[attempt]));
+    while (document.hidden || !navigator.onLine) await new Promise((ok) => setTimeout(ok, 1000));
+  }
 }
 
 async function importRow(r) {
@@ -1014,8 +1034,11 @@ async function importRow(r) {
   }
   if (r.image) row.image_url = parseImageUrl(r.image);
   if (!row.name) throw new Error('nom manquant');
-  const { data, error } = await sb.from('items').insert(row).select('id').single();
+  // Identifiant choisi ici : si la réponse se perd sur le réseau, le nouvel essai ne crée pas de doublon.
+  row.id = crypto.randomUUID();
+  const { error } = await netRetry(() => sb.from('items').upsert(row, { onConflict: 'id', ignoreDuplicates: true }));
   if (error) throw error;
+  const data = { id: row.id };
   const prices = [];
   if (category === 'carte' && card) {
     const p = pickPrice(card.pricing?.cardmarket, row.variant);
@@ -1024,7 +1047,7 @@ async function importRow(r) {
   if (product && sealedPrice(product)) prices.push({ item_id: data.id, date: today(), value: product.trend, low: product.low ?? null, source: 'cardmarket' });
   if (num(r.valeur) != null) prices.push({ item_id: data.id, date: today(), value: round2(num(r.valeur)), source: 'manuel' });
   if (prices.length) {
-    const { error: e2 } = await sb.from('price_history').insert(prices);
+    const { error: e2 } = await netRetry(() => sb.from('price_history').upsert(prices, { onConflict: 'item_id,date,source' }));
     if (e2) throw e2;
   }
   return row.variant;
