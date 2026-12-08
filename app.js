@@ -920,7 +920,7 @@ async function viewData() {
     for (const i of items) {
       lines.push([i.category, i.name, i.tcgdex_id, i.set_name, i.card_number, i.variant, i.language, i.condition,
         i.grader, i.grade, i.product_type, i.quantity, i.purchase_price, i.purchase_date, i.current?.value, i.notes,
-        i.cardmarket_id, i.tcgplayer_id, isAutoImage(i.image_url) ? '' : i.image_url, i.current?.date, i.current?.source].map(csvCell).join(';'));
+        i.cardmarket_id, i.tcgplayer_id, isTcgdexImage(i.image_url) || (i.tcgplayer_id && i.image_url === tcgplayerImage(i.tcgplayer_id)) ? '' : i.image_url, i.current?.date, i.current?.source].map(csvCell).join(';'));
     }
     download(`collection-${today()}.csv`, '﻿' + lines.join('\n'), 'text/csv');
   });
