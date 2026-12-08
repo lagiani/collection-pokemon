@@ -38,10 +38,13 @@ export function round2(n) {
 
 // TCGdex a parfois des pannes de quelques secondes (« no available server ») :
 // on retente jusqu'à 3 fois, sauf si la carte n'existe pas (404).
-export async function fetchCard(id, delays = [1500, 4000, 10000]) {
+export const fetchCard = (id, delays) => fetchTcgdex('cards', id, delays);
+export const fetchSet = (id, delays) => fetchTcgdex('sets', id, delays);
+
+async function fetchTcgdex(kind, id, delays = [1500, 4000, 10000]) {
   for (let attempt = 0; ; attempt++) {
     let res = null;
-    try { res = await fetch(`${TCGDEX}/cards/${encodeURIComponent(id)}`); } catch (e) { if (attempt >= delays.length) throw e; }
+    try { res = await fetch(`${TCGDEX}/${kind}/${encodeURIComponent(id)}`); } catch (e) { if (attempt >= delays.length) throw e; }
     if (res?.ok) return res.json();
     if (res && res.status < 500 && res.status !== 429) throw new Error(`TCGdex ${res.status} pour ${id}`);
     if (attempt >= delays.length) throw new Error(`TCGdex ${res?.status ?? 'injoignable'} pour ${id}`);

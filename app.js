@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { TCGDEX, pickPrice, fetchCard, round2 } from './prix.js';
+import { TCGDEX, pickPrice, fetchCard, fetchSet, round2 } from './prix.js';
 import { lineChart, donutChart } from './chart.js';
 
 // ---------------------------------------------------------------------------
@@ -16,6 +16,9 @@ const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',',
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
+const FLAGS = { FR: '🇫🇷', EN: '🇬🇧', JP: '🇯🇵', DE: '🇩🇪', IT: '🇮🇹', ES: '🇪🇸', CN: '🇨🇳', KR: '🇰🇷', Autre: '🏳️' };
+const flag = (lang) => `<span class="flag" role="img" title="${esc(lang ?? 'FR')}" aria-label="${esc(lang ?? 'FR')}">${FLAGS[lang ?? 'FR'] ?? FLAGS.Autre}</span>`;
+const LANG_LABELS = Object.fromEntries(LANGUAGES.map((l) => [l, `${FLAGS[l]} ${l}`]));
 const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor'];
 const GRADERS = ['PSA', 'CGC', 'PCA', 'Collect Aura', 'BGS', 'Autre'];
 const PRODUCT_TYPES = ['Coffret Dresseur d\'Élite', 'Display', 'Booster', 'Tri-pack', 'Coffret', 'Pokébox / Tin', 'Mini-tin', 'Blister', 'Autre'];
@@ -201,6 +204,8 @@ const SOURCE_LABEL = { tcgdex: 'Cardmarket', cardmarket: 'Cardmarket', psa: 'Ven
 const routes = {
   '': viewDashboard,
   catalogue: viewCatalogue,
+  sets: viewSets,
+  set: viewSet,
   ajouter: viewAdd,
   item: viewItem,
   modifier: viewEdit,
@@ -210,7 +215,7 @@ const routes = {
 async function route() {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === name));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
@@ -375,7 +380,6 @@ function describe(i) {
   if (i.category === 'gradee' && (i.grader || i.grade)) parts.push(`${i.grader ?? ''} ${i.grade ?? ''}`.trim());
   if (i.category === 'scelle' && i.product_type) parts.push(i.product_type);
   if (i.variant && i.variant !== 'normal' && i.variant !== 'holo') parts.push(VARIANTS[i.variant] ?? i.variant);
-  if (i.language && i.language !== 'FR') parts.push(i.language);
   return parts.join(' · ');
 }
 
@@ -384,7 +388,7 @@ function itemList(items, note = null) {
     <li><a href="#/item/${i.id}">
       ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
         : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}">${CATEGORIES[i.category]}</span>`}
-      <span><span class="name">${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
+      <span><span class="name">${flag(i.language)} ${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
         <span class="sub">${esc(describe(i))}</span>${note ? `<br><span class="sub stale">${esc(note(i))}</span>` : ''}</span>
       <span class="price">${i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
     </a></li>`).join('')}</ul>`;
@@ -447,6 +451,142 @@ async function viewCatalogue() {
     render();
   });
   render();
+}
+
+// ---------------------------------------------------------------------------
+// Sets : progression par set TCGdex (cartes différentes possédées)
+// ---------------------------------------------------------------------------
+const setCache = new Map();
+function getSet(id) {
+  if (!setCache.has(id)) setCache.set(id, fetchSet(id).catch((e) => { setCache.delete(id); throw e; }));
+  return setCache.get(id);
+}
+window.noImg = (el) => { const d = document.createElement('div'); d.className = 'noimg'; d.textContent = 'Pas d\'image'; el.replaceWith(d); };
+const fmtPct = (n) => `${n.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
+// Date d'acquisition : date d'achat, à défaut date d'ajout dans l'appli
+const acquiredOn = (i) => i.purchase_date || i.created_at.slice(0, 10);
+
+// set -> carte -> { date de la première acquisition, datée par un achat ?, élément le plus ancien }
+function ownedBySet(items) {
+  const bySet = new Map();
+  for (const i of items) {
+    if (!i.tcgdex_id || i.category === 'scelle') continue;
+    const set = setIdOf(i.tcgdex_id);
+    if (!bySet.has(set)) bySet.set(set, new Map());
+    const cards = bySet.get(set), d = acquiredOn(i), c = cards.get(i.tcgdex_id);
+    if (!c || d < c.date) cards.set(i.tcgdex_id, { date: d, dated: !!i.purchase_date, itemId: i.id });
+  }
+  return bySet;
+}
+
+function setStats(sets, owned) {
+  const cards = sets.flatMap((s) => s.cards ?? []);
+  const mine = new Map(sets.flatMap((s) => [...(owned.get(s.id) ?? [])]));
+  const have = cards.filter((c) => mine.has(c.id)).length;
+  return { cards, mine, total: cards.length, have, pct: cards.length ? (have / cards.length) * 100 : 0 };
+}
+
+// Un set et ses sous-sets sortis le même jour (ex. 30ᵉ Anniversaire et sa Collection Classique)
+function setGroups(sets) {
+  const groups = [];
+  for (const s of sets) {
+    const subs = sets.filter((t) => t.id.startsWith(`${s.id}-`) && t.releaseDate === s.releaseDate);
+    if (subs.length) groups.push([s, ...subs]);
+  }
+  return groups;
+}
+
+function progress({ have, total, pct }) {
+  return `<div class="bar" role="img" aria-label="${fmtPct(pct)} acquis"><span style="width:${pct.toFixed(2)}%"></span></div>
+    <div class="small"><strong>${have} / ${total} cartes</strong> · ${fmtPct(pct)} acquis · <span class="muted">${total - have} manquante${total - have > 1 ? 's' : ''} (${fmtPct(100 - pct)})</span></div>`;
+}
+
+async function viewSets() {
+  const owned = ownedBySet(await loadItems());
+  if (!owned.size) {
+    app.innerHTML = '<p class="muted">Aucune carte reliée à une fiche TCGdex pour l\'instant.</p>';
+    return;
+  }
+  app.innerHTML = `<h2>Mes sets</h2><div id="sets"><p class="muted small">Chargement des ${owned.size} sets…</p></div>`;
+  const res = await Promise.allSettled([...owned.keys()].map((id) => getSet(id)));
+  const sets = res.filter((r) => r.status === 'fulfilled').map((r) => r.value);
+  const failed = res.length - sets.length;
+  const entries = [
+    ...setGroups(sets).map((g) => ({ key: g.map((s) => s.id).join('+'), name: `${g[0].name} : set complet`, sub: `avec ${g.slice(1).map((s) => s.name).join(', ')}`, sets: g, group: true })),
+    ...sets.map((s) => ({ key: s.id, name: s.name, sets: [s], group: false })),
+  ].map((e) => ({ ...e, ...setStats(e.sets, owned) }))
+    .sort((a, b) => b.group - a.group || b.pct - a.pct || b.have - a.have);
+  const el = document.getElementById('sets');
+  if (!el) return;
+  el.innerHTML = `
+    <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
+    ${entries.map((e) => `<a class="setrow card" href="#/set/${encodeURIComponent(e.key)}">
+      <div class="setname">${esc(e.name)}${e.sub ? `<br><span class="small muted">${esc(e.sub)}</span>` : ''}</div>${progress(e)}</a>`).join('')}
+    ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (TCGdex ne répond pas) : recharge la page.</p>` : ''}`;
+}
+
+async function viewSet(key) {
+  const owned = ownedBySet(await loadItems());
+  app.innerHTML = '<p class="muted">Chargement…</p>';
+  const sets = await Promise.all(key.split('+').map((id) => getSet(id)));
+  const st = setStats(sets, owned);
+  const name = sets.length > 1 ? `${sets[0].name} : set complet` : sets[0].name;
+
+  // Chronologie : nombre de cartes différentes possédées à chaque date d'acquisition
+  const mineInSet = st.cards.filter((c) => st.mine.has(c.id)).map((c) => st.mine.get(c.id)).sort((a, b) => a.date.localeCompare(b.date));
+  const points = [];
+  let n = 0;
+  for (const c of mineInSet) {
+    n++;
+    const pt = { d: c.date, n, v: (n / st.total) * 100 };
+    if (points.length && points[points.length - 1].d === c.date) points[points.length - 1] = pt; else points.push(pt);
+  }
+  if (points.length && points[points.length - 1].d < today()) points.push({ ...points[points.length - 1], d: today() });
+  const undated = mineInSet.filter((c) => !c.dated).length;
+
+  app.innerHTML = `
+    <p><a href="#/sets">← Mes sets</a></p>
+    <h2>${esc(name)}</h2>
+    <div class="tiles">
+      <div class="tile"><div class="label">Cartes</div><div class="val">${st.have} / ${st.total}</div></div>
+      <div class="tile"><div class="label">Acquis</div><div class="val">${fmtPct(st.pct)}</div></div>
+      <div class="tile"><div class="label">Manquant</div><div class="val">${fmtPct(100 - st.pct)}</div><div class="label">${st.total - st.have} carte${st.total - st.have > 1 ? 's' : ''}</div></div>
+    </div>
+    ${progress(st)}
+    ${sets.length > 1 ? sets.map((s) => `<h3>${esc(s.name)}</h3>${progress(setStats([s], owned))}`).join('') : ''}
+    <h2>Progression dans le temps</h2>
+    <div class="card"><div class="chart" id="chart"></div></div>
+    <p class="muted small">Chaque carte est datée par sa date d'achat, à défaut par sa date d'ajout dans l'appli.
+      ${undated ? `${undated} carte${undated > 1 ? 's' : ''} sur ${st.have} ${undated > 1 ? 'n\'ont' : 'n\'a'} pas de date d'achat : renseigne-la dans la fiche pour une chronologie exacte.` : ''}</p>
+    <div class="seg" id="tabs">
+      <button data-t="miss" aria-pressed="true">Manquantes (${st.total - st.have})</button>
+      <button data-t="have" aria-pressed="false">Acquises (${st.have})</button>
+    </div>
+    <div id="grid"></div>`;
+
+  lineChart(document.getElementById('chart'), points, {
+    label: `Progression de ${name}`, domain: [0, 100], step: true, fmt: (v) => `${Math.round(v)} %`,
+    tip: (p) => `${frDate(p.d)} · ${p.n}/${st.total} · ${fmtPct(p.v)}`,
+    single: (p) => `Toutes tes cartes de ce set ont la même date (${frDate(p.d)}) : ${p.n}/${st.total} cartes, ${fmtPct(p.v)}. La courbe apparaîtra avec tes prochains ajouts.`,
+  });
+
+  const drawGrid = (tab) => {
+    document.getElementById('grid').innerHTML = sets.map((s) => {
+      const cards = (s.cards ?? []).filter((c) => st.mine.has(c.id) === (tab === 'have'));
+      return `${sets.length > 1 ? `<h3>${esc(s.name)} (${cards.length})</h3>` : ''}
+        ${cards.length ? `<div class="results">${cards.map((c) => {
+          const img = c.image ? `<img loading="lazy" alt="" onerror="noImg(this)" src="${esc(imgUrl(c.image))}">` : '<div class="noimg">Pas d\'image</div>';
+          const cap = `<div class="cap">${esc(c.localId)} · ${esc(c.name)}</div>`;
+          return tab === 'have' ? `<a href="#/item/${st.mine.get(c.id).itemId}">${img}${cap}</a>` : `<div class="missing">${img}${cap}</div>`;
+        }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Aucune carte acquise.' : 'Aucune carte manquante : set complet !'}</p>`}`;
+    }).join('');
+  };
+  document.getElementById('tabs').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    drawGrid(e.target.dataset.t);
+  });
+  drawGrid('miss');
 }
 
 // ---------------------------------------------------------------------------
@@ -567,7 +707,7 @@ async function showItemForm(body, item, card = null) {
           <input id="f-tcgp" name="tcgplayer_id" inputmode="url" autocomplete="off" value="${esc(item.tcgplayer_id ?? '')}" placeholder="numéro ou adresse tcgplayer.com/product/…">
           <p class="small muted" style="margin:4px 0 0">PSA uniquement, cartes anglaises ou japonaises. Cherche la carte sur tcgplayer.com et colle l'adresse de sa page. Le prix arrive au relevé suivant (chaque matin).</p></div>` : ''}`}
       <div class="row2">
-        <div><label for="f-lang">Langue</label><select id="f-lang" name="language">${options(LANGUAGES, item.language ?? 'FR')}</select></div>
+        <div><label for="f-lang">Langue</label><select id="f-lang" name="language">${options(LANGUAGES, item.language ?? 'FR', LANG_LABELS)}</select></div>
         <div><label for="f-qty">Quantité</label><input id="f-qty" name="quantity" type="number" min="1" step="1" value="${item.quantity ?? 1}"></div>
       </div>
       <div class="row2">
@@ -794,7 +934,7 @@ async function viewItem(id) {
     <h2>Détails</h2>
     <dl class="facts card">
       <dt>Catégorie</dt><dd>${CATEGORIES[i.category]}</dd>
-      ${i.language ? `<dt>Langue</dt><dd>${esc(i.language)}</dd>` : ''}
+      ${i.language ? `<dt>Langue</dt><dd>${FLAGS[i.language] ?? ''} ${esc(i.language)}</dd>` : ''}
       ${i.condition ? `<dt>État</dt><dd>${esc(i.condition)}</dd>` : ''}
       ${i.purchase_price != null ? `<dt>Prix d'achat</dt><dd>${eur(i.purchase_price)} l'unité${i.purchase_date ? ` le ${new Date(i.purchase_date + 'T00:00:00').toLocaleDateString('fr-FR')}` : ''}</dd>` : ''}
       ${i.tcgdex_id ? `<dt>Référence</dt><dd>${esc(i.tcgdex_id)}</dd>` : ''}
