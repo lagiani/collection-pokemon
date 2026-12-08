@@ -176,8 +176,9 @@ let sealedCatalog = null;
 async function getSealedCatalog() {
   if (sealedCatalog) return sealedCatalog;
   const data = await (await fetch('data/scelle.json', { cache: 'no-cache' })).json();
-  const products = data.products.map(([id, en, fr, type, set, trend, low, kw]) => ({
-    id, en, fr: fr || en, type, set, trend, low, hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
+  // price : prix moyen de vente Cardmarket, à défaut tendance
+  const products = data.products.map(([id, en, fr, type, set, price, low, kw]) => ({
+    id, en, fr: fr || en, type, set, price, low, hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
   }));
   sealedCatalog = { updated: data.updated, products, byId: new Map(products.map((p) => [p.id, p])) };
   return sealedCatalog;
@@ -195,7 +196,17 @@ function sealedType(p) {
   if (/Bundle/.test(p.fr)) return 'Coffret';
   return PRODUCT_TYPES.includes(p.type) ? p.type : 'Autre';
 }
-const sealedPrice = (p) => (p?.trend ? { value: p.trend, low: p.low ?? null, avg30: null } : null);
+// Ajustement en % du prix automatique (langue, état) : -90 à +500
+function parseAdjust(v) {
+  const s = String(v ?? '').trim().replace(/\s|%/g, '').replace('−', '-').replace(',', '.');
+  if (!s) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= -90 || n > 500) throw new Error('ajustement : un pourcentage entre −90 et +500');
+  return n === 0 ? null : Math.round(n * 100) / 100;
+}
+const applyAdjust = (value, adj) => round2(Number(value) * (1 + (Number(adj) || 0) / 100));
+const fmtAdjust = (adj) => `${adj > 0 ? '+' : ''}${String(adj).replace('.', ',')} %`;
+const sealedPrice = (p) => (p?.price ? { value: p.price, low: p.low ?? null, avg30: null } : null);
 const SOURCE_LABEL = { tcgdex: 'Cardmarket', cardmarket: 'Cardmarket', psa: 'Ventes PSA (eBay US)', manuel: 'Manuel' };
 
 // ---------------------------------------------------------------------------
@@ -331,7 +342,7 @@ async function viewDashboard() {
     <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
     <h2>Les plus précieux</h2>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
-    <p class="muted small">Valeurs : prix de tendance Cardmarket (via TCGdex pour les cartes, guide de prix Cardmarket pour le scellé associé à un produit), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
+    <p class="muted small">Valeurs : prix de tendance Cardmarket via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
   hydrateThumbs();
 
   const drawDonut = () => donutChart(document.getElementById('donut'), SPLITS[currentSplit](items));
@@ -380,6 +391,7 @@ function describe(i) {
   if (i.category === 'gradee' && (i.grader || i.grade)) parts.push(`${i.grader ?? ''} ${i.grade ?? ''}`.trim());
   if (i.category === 'scelle' && i.product_type) parts.push(i.product_type);
   if (i.variant && i.variant !== 'normal' && i.variant !== 'holo') parts.push(VARIANTS[i.variant] ?? i.variant);
+  if (i.price_adjust != null && Number(i.price_adjust) !== 0) parts.push(`prix ${fmtAdjust(Number(i.price_adjust))}`);
   return parts.join(' · ');
 }
 
@@ -717,6 +729,9 @@ async function showItemForm(body, item, card = null) {
       ${autoPriced ? `<div class="card small" id="pricepreview">Prix Cardmarket : chargement…</div>` : ''}
       ${!editing && !autoPriced ? `<div id="valbox"><label for="f-val">Valeur actuelle unitaire (€)</label><input id="f-val" name="value" inputmode="decimal" placeholder="Ta propre estimation"></div>` : ''}
       ${autoPriced && !editing ? `<p class="muted small">Si la langue n'est pas FR ou l'état pas Near Mint, le prix Cardmarket reste une référence générale : tu pourras ajouter une valeur manuelle depuis la fiche.</p>` : ''}
+      <div><label for="f-adj">Ajustement du prix automatique (%)</label>
+        <input id="f-adj" name="price_adjust" inputmode="decimal" placeholder="0" value="${item.price_adjust != null && Number(item.price_adjust) !== 0 ? esc(String(item.price_adjust).replace('.', ',')) : ''}">
+        <p class="small muted" style="margin:4px 0 0">Le prix Cardmarket mélange les langues. Exemple : +30 si ta version française se vend 30 % plus cher, −20 pour un état abîmé. Appliqué chaque jour au prix relevé, jamais à tes valeurs manuelles.</p></div>
       <div><label for="f-photo">Photo personnelle (facultatif)</label><input id="f-photo" name="photo" type="file" accept="image/*"></div>
       <div><label for="f-img">Adresse de l'image (facultatif)</label>
         <input id="f-img" name="image_custom" type="url" inputmode="url" autocomplete="off" value="${esc(isAutoImage(item.image_url) ? '' : item.image_url ?? '')}" placeholder="https://…">
@@ -762,7 +777,7 @@ async function showItemForm(body, item, card = null) {
       cmPrice = sealedPrice(p);
       linked.innerHTML = p
         ? `<div>Associé à : <strong>${esc(p.fr)}</strong><br><span class="muted">${esc(p.en)}</span></div>
-           <div>Prix Cardmarket : <strong>${eur(p.trend)}</strong> tendance${p.low ? ` · ${eur(p.low)} plus bas` : ''}</div>
+           <div>Prix Cardmarket : <strong>${eur(p.price)}</strong> prix moyen de vente${p.low ? ` · ${eur(p.low)} plus bas` : ''}</div>
            <button type="button" class="link" id="unlink">Dissocier</button>`
         : `<span class="muted">Produit Cardmarket n° ${cmId} introuvable dans le catalogue.</span> <button type="button" class="link" id="unlink">Dissocier</button>`;
       if (valbox) valbox.hidden = Boolean(cmPrice);
@@ -777,7 +792,7 @@ async function showItemForm(body, item, card = null) {
         res.innerHTML = found.length
           ? `<ul class="list">${found.map((p) => `<li><a href="#" data-cm="${p.id}" style="grid-template-columns:1fr auto">
               <span><span class="name">${esc(p.fr)}</span><br><span class="sub">${esc(p.type)}${p.fr !== p.en ? ` · ${esc(p.en)}` : ''}</span></span>
-              <span class="price">${eur(p.trend)}</span></a></li>`).join('')}</ul>`
+              <span class="price">${eur(p.price)}</span></a></li>`).join('')}</ul>`
           : e.target.value.trim().length > 1 ? '<p class="muted small">Aucun produit trouvé. Essaie d\'autres mots (extension, type, Pokémon).</p>' : '';
       }, 250);
     });
@@ -840,6 +855,9 @@ async function showItemForm(body, item, card = null) {
         image_url: isAutoImage(defaults.image_url) ? defaults.image_url : null,
         notes: f.get('notes')?.trim() || null,
       };
+      const adj = parseAdjust(f.get('price_adjust'));
+      // Colonne ajoutée par le bloc 7 du schéma : envoyée seulement si renseignée ou déjà présente
+      if (adj != null || 'price_adjust' in item) row.price_adjust = adj;
       const customImg = parseImageUrl(f.get('image_custom'));
       if (cat === 'scelle') row.cardmarket_id = cmId;
       if (cat === 'gradee') {
@@ -896,8 +914,9 @@ async function viewItem(id) {
   const gain = cur && i.purchase_price != null ? (cur.value - i.purchase_price) * i.quantity : null;
 
   // Une valeur par jour pour la courbe (le manuel l'emporte le même jour)
+  const adjusted = cur && cur.source !== 'manuel' && i.price_adjust != null && Number(i.price_adjust) !== 0;
   const byDay = new Map();
-  for (const h of hist) if (!byDay.has(h.date) || h.source === 'manuel') byDay.set(h.date, Number(h.value));
+  for (const h of hist) if (!byDay.has(h.date) || h.source === 'manuel') byDay.set(h.date, h.source === 'manuel' ? Number(h.value) : applyAdjust(h.value, i.price_adjust));
   const points = [...byDay].map(([d, v]) => ({ d, v }));
   if (points.length && points[points.length - 1].d !== today()) points.push({ d: today(), v: points[points.length - 1].v });
 
@@ -913,7 +932,7 @@ async function viewItem(id) {
         <div class="tile"><div class="label">Total (×${i.quantity})</div><div class="val">${cur ? eur(cur.value * i.quantity) : '—'}</div></div>
         <div class="tile"><div class="label">Plus-value</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div></div>
       </div>
-      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : 'tendance Cardmarket'} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
+      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'tendance Cardmarket'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
     ${staleNote(i) && cur ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
     <h2>Évolution de la valeur unitaire</h2>
@@ -992,7 +1011,7 @@ async function viewEdit(id) {
 // Import / export
 // ---------------------------------------------------------------------------
 const CSV_COLUMNS = ['categorie', 'nom', 'tcgdex_id', 'extension', 'numero', 'variante', 'langue', 'etat',
-  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id', 'tcgplayer_id', 'image'];
+  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id', 'tcgplayer_id', 'image', 'ajustement'];
 
 function parseCSV(text) {
   const sep = (text.split('\n')[0].match(/;/g) || []).length >= (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
@@ -1060,7 +1079,7 @@ async function viewData() {
     for (const i of items) {
       lines.push([i.category, i.name, i.tcgdex_id, i.set_name, i.card_number, i.variant, i.language, i.condition,
         i.grader, i.grade, i.product_type, i.quantity, i.purchase_price, i.purchase_date, i.current?.value, i.notes,
-        i.cardmarket_id, i.tcgplayer_id, isTcgdexImage(i.image_url) || (i.tcgplayer_id && i.image_url === tcgplayerImage(i.tcgplayer_id)) ? '' : i.image_url, i.current?.date, i.current?.source].map(csvCell).join(';'));
+        i.cardmarket_id, i.tcgplayer_id, isTcgdexImage(i.image_url) || (i.tcgplayer_id && i.image_url === tcgplayerImage(i.tcgplayer_id)) ? '' : i.image_url, i.price_adjust, i.current?.date, i.current?.source].map(csvCell).join(';'));
     }
     download(`collection-${today()}.csv`, '﻿' + lines.join('\n'), 'text/csv');
   });
@@ -1173,6 +1192,10 @@ async function importRow(r) {
     row.image_url ??= tcgplayerImage(row.tcgplayer_id);
   }
   if (r.image) row.image_url = parseImageUrl(r.image);
+  if (r.ajustement) {
+    row.price_adjust = parseAdjust(r.ajustement);
+    if (row.price_adjust == null) throw new Error(`ajustement illisible « ${r.ajustement} »`);
+  }
   if (!row.name) throw new Error('nom manquant');
   // Identifiant choisi ici : si la réponse se perd sur le réseau, le nouvel essai ne crée pas de doublon.
   row.id = crypto.randomUUID();
@@ -1184,7 +1207,7 @@ async function importRow(r) {
     const p = pickPrice(card.pricing?.cardmarket, row.variant);
     if (p) prices.push({ item_id: data.id, date: today(), value: p.value, low: p.low, avg30: p.avg30, source: 'tcgdex' });
   }
-  if (product && sealedPrice(product)) prices.push({ item_id: data.id, date: today(), value: product.trend, low: product.low ?? null, source: 'cardmarket' });
+  if (product && sealedPrice(product)) prices.push({ item_id: data.id, date: today(), value: product.price, low: product.low ?? null, source: 'cardmarket' });
   if (num(r.valeur) != null) prices.push({ item_id: data.id, date: today(), value: round2(num(r.valeur)), source: 'manuel' });
   if (prices.length) {
     const { error: e2 } = await netRetry(() => sb.from('price_history').upsert(prices, { onConflict: 'item_id,date,source' }));
