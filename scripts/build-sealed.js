@@ -117,9 +117,9 @@ async function main() {
     alias = alias.replace(nameRx, (_, pre, n) => pre + names[n]);
     // Prix retenu : prix moyen de vente, à défaut la tendance (sur le scellé récent, la tendance suit mal les ventes)
     const trend = g?.avg > 0 ? g.avg : g?.trend > 0 ? g.trend : null;
-    // [idProduct, nom Cardmarket, nom français, type, extension FR, prix (moyen de vente, à défaut tendance), plus bas, mots-clés]
+    // [idProduct, nom Cardmarket, nom français, type, extension FR, prix (moyen de vente, à défaut tendance), plus bas, mots-clés, tendance]
     products.push([p.idProduct, p.name, alias === p.name ? '' : alias, CATEGORY_FR[p.categoryName] ?? 'Autre', setFr,
-      trend != null ? Math.round(trend * 100) / 100 : null, g?.low > 0 ? g.low : null, [...keywords].join(' ')]);
+      trend != null ? Math.round(trend * 100) / 100 : null, g?.low > 0 ? g.low : null, [...keywords].join(' '), g?.trend > 0 ? g.trend : null]);
   }
   products.sort((a, b) => b[0] - a[0]); // les plus récents d'abord
 

@@ -31,12 +31,18 @@ jobs:
         continue-on-error: true
         run: node scripts/build-sealed.js
 
+      # Logos des sets pour l'onglet Sets (TCGdex, à défaut pokemontcg.io)
+      - name: Mettre à jour les logos des sets
+        id: logos
+        continue-on-error: true
+        run: node scripts/build-set-logos.js
+
       - name: Publier le catalogue
-        if: steps.catalogue.outcome == 'success'
+        if: steps.catalogue.outcome == 'success' || steps.logos.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/scelle.json
+          git add data/scelle.json data/set-logos.json
           if ! git diff --cached --quiet; then
             git commit -m "Catalogue du scellé : prix du $(date +%F)"
             git push
