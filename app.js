@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { TCGDEX, pickPrice, fetchCard, fetchSet, round2 } from './prix.js';
+import { TCGDEX, pickPrice, cardPriceStats, fetchCard, fetchSet, round2 } from './prix.js';
 import { lineChart, donutChart } from './chart.js';
 
 // ---------------------------------------------------------------------------
@@ -177,8 +177,8 @@ async function getSealedCatalog() {
   if (sealedCatalog) return sealedCatalog;
   const data = await (await fetch('data/scelle.json', { cache: 'no-cache' })).json();
   // price : prix moyen de vente Cardmarket, à défaut tendance
-  const products = data.products.map(([id, en, fr, type, set, price, low, kw]) => ({
-    id, en, fr: fr || en, type, set, price, low, hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
+  const products = data.products.map(([id, en, fr, type, set, price, low, kw, trend]) => ({
+    id, en, fr: fr || en, type, set, price, low, trend, hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
   }));
   sealedCatalog = { updated: data.updated, products, byId: new Map(products.map((p) => [p.id, p])) };
   return sealedCatalog;
@@ -465,6 +465,30 @@ async function viewCatalogue() {
   render();
 }
 
+// Détail des prix Cardmarket du jour sur la fiche (chargé après l'affichage)
+async function showCardmarketStats(i) {
+  const el = document.getElementById('cmstats');
+  if (!el) return;
+  let rows = null, title = '', note = '';
+  if (i.tcgdex_id && i.category !== 'scelle') {
+    const card = await fetchCard(i.tcgdex_id).catch(() => null);
+    const s = cardPriceStats(card?.pricing?.cardmarket, i.variant);
+    if (!s) return;
+    title = `Prix Cardmarket du jour${i.variant && i.variant !== 'normal' && i.variant !== 'holo' ? ` (${VARIANTS[i.variant] ?? i.variant})` : ''}`;
+    rows = [['Moyenne des ventes 1 jour', s.avg1], ['Moyenne des ventes 7 jours', s.avg7], ['Moyenne des ventes 30 jours', s.avg30], ['Tendance', s.trend], ['Plus bas en vente', s.low]];
+    note = i.category === 'gradee' ? 'Prix de la carte non gradée, toutes langues confondues.' : 'Toutes langues et tous états confondus. La valeur retenue est la moyenne 30 jours.';
+  } else if (i.cardmarket_id) {
+    const p = (await getSealedCatalog()).byId.get(i.cardmarket_id);
+    if (!p) return;
+    title = 'Prix Cardmarket du jour';
+    rows = [['Prix moyen de vente', p.price], ['Tendance', p.trend], ['Plus bas en vente', p.low]];
+    note = 'Toutes langues confondues. Cardmarket ne publie pas les moyennes 1, 7 et 30 jours du scellé dans son fichier public. La valeur retenue est le prix moyen de vente.';
+  }
+  if (!rows || !document.body.contains(el)) return;
+  el.innerHTML = `<h2>${title}</h2><div class="card"><table class="simple">${rows.map(([l, v]) => `<tr><td>${l}</td><td class="num">${eur(v)}</td></tr>`).join('')}</table>
+    <p class="muted small" style="margin:8px 0 0">${note}${i.price_adjust ? ` Ton ajustement (${fmtAdjust(Number(i.price_adjust))}) n'est pas appliqué à ce tableau.` : ''}</p></div>`;
+}
+
 // ---------------------------------------------------------------------------
 // Sets : progression par set TCGdex (cartes différentes possédées)
 // ---------------------------------------------------------------------------
@@ -474,6 +498,12 @@ function getSet(id) {
   return setCache.get(id);
 }
 window.noImg = (el) => { const d = document.createElement('div'); d.className = 'noimg'; d.textContent = 'Pas d\'image'; el.replaceWith(d); };
+let setLogos = null;
+async function getSetLogos() {
+  if (!setLogos) setLogos = fetch('data/set-logos.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}));
+  return setLogos;
+}
+const logoImg = (url, cls = 'setlogo') => (url ? `<img class="${cls}" loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(url)}">` : '');
 const fmtPct = (n) => `${n.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
 // Date d'acquisition : date d'achat, à défaut date d'ajout dans l'appli
 const acquiredOn = (i) => i.purchase_date || i.created_at.slice(0, 10);
@@ -520,7 +550,7 @@ async function viewSets() {
     return;
   }
   app.innerHTML = `<h2>Mes sets</h2><div id="sets"><p class="muted small">Chargement des ${owned.size} sets…</p></div>`;
-  const res = await Promise.allSettled([...owned.keys()].map((id) => getSet(id)));
+  const [res, logos] = await Promise.all([Promise.allSettled([...owned.keys()].map((id) => getSet(id))), getSetLogos()]);
   const sets = res.filter((r) => r.status === 'fulfilled').map((r) => r.value);
   const failed = res.length - sets.length;
   const entries = [
@@ -533,14 +563,14 @@ async function viewSets() {
   el.innerHTML = `
     <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
     ${entries.map((e) => `<a class="setrow card" href="#/set/${encodeURIComponent(e.key)}">
-      <div class="setname">${esc(e.name)}${e.sub ? `<br><span class="small muted">${esc(e.sub)}</span>` : ''}</div>${progress(e)}</a>`).join('')}
+      ${logoImg(logos[e.sets[0].id])}<div class="setname">${esc(e.name)}${e.sub ? `<br><span class="small muted">${esc(e.sub)}</span>` : ''}</div>${progress(e)}</a>`).join('')}
     ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (TCGdex ne répond pas) : recharge la page.</p>` : ''}`;
 }
 
 async function viewSet(key) {
   const owned = ownedBySet(await loadItems());
   app.innerHTML = '<p class="muted">Chargement…</p>';
-  const sets = await Promise.all(key.split('+').map((id) => getSet(id)));
+  const [sets, logos] = await Promise.all([Promise.all(key.split('+').map((id) => getSet(id))), getSetLogos()]);
   const st = setStats(sets, owned);
   const name = sets.length > 1 ? `${sets[0].name} : set complet` : sets[0].name;
 
@@ -558,6 +588,7 @@ async function viewSet(key) {
 
   app.innerHTML = `
     <p><a href="#/sets">← Mes sets</a></p>
+    ${logoImg(logos[sets[0].id], 'setlogo big')}
     <h2>${esc(name)}</h2>
     <div class="tiles">
       <div class="tile"><div class="label">Cartes</div><div class="val">${st.have} / ${st.total}</div></div>
@@ -565,7 +596,7 @@ async function viewSet(key) {
       <div class="tile"><div class="label">Manquant</div><div class="val">${fmtPct(100 - st.pct)}</div><div class="label">${st.total - st.have} carte${st.total - st.have > 1 ? 's' : ''}</div></div>
     </div>
     ${progress(st)}
-    ${sets.length > 1 ? sets.map((s) => `<h3>${esc(s.name)}</h3>${progress(setStats([s], owned))}`).join('') : ''}
+    ${sets.length > 1 ? sets.map((s) => `<h3>${logoImg(logos[s.id], 'setlogo inline')}${esc(s.name)}</h3>${progress(setStats([s], owned))}`).join('') : ''}
     <h2>Progression dans le temps</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
     <p class="muted small">Chaque carte est datée par sa date d'achat, à défaut par sa date d'ajout dans l'appli.
@@ -935,6 +966,7 @@ async function viewItem(id) {
       ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'moyenne des ventes Cardmarket sur 30 jours'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 && cur.source !== 'tcgdex' ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
     ${staleNote(i) && cur ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
+    <div id="cmstats"></div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
     <h2>Ajouter une valeur manuelle</h2>
@@ -967,6 +999,7 @@ async function viewItem(id) {
     </div>`;
 
   lineChart(document.getElementById('chart'), points, { label: `Valeur de ${i.name}` });
+  showCardmarketStats(i);
 
   document.getElementById('manual').addEventListener('submit', async (e) => {
     e.preventDefault();

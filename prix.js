@@ -24,6 +24,15 @@ export function pickPrice(cardmarket, variant) {
   };
 }
 
+// Tous les prix Cardmarket d'une carte pour sa variante (affichage de la fiche)
+export function cardPriceStats(cardmarket, variant) {
+  if (!cardmarket) return null;
+  const suffix = variant === 'reverse' ? '-holo' : '';
+  const get = (k) => (typeof cardmarket[k + suffix] === 'number' && cardmarket[k + suffix] > 0 ? round2(cardmarket[k + suffix]) : null);
+  const s = { avg1: get('avg1'), avg7: get('avg7'), avg30: get('avg30'), trend: get('trend'), low: get('low') };
+  return Object.values(s).some((v) => v != null) ? s : null;
+}
+
 // Prix d'un produit du guide de prix Cardmarket (produits scellés).
 export function pickGuidePrice(g) {
   if (!g) return null;
