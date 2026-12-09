@@ -14,7 +14,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -208,6 +208,11 @@ function parseAdjust(v) {
 }
 const applyAdjust = (value, adj) => round2(Number(value) * (1 + (Number(adj) || 0) / 100));
 const fmtAdjust = (adj) => `${adj > 0 ? '+' : ''}${String(adj).replace('.', ',')} %`;
+// Coût de revient d'une ligne : prix d'achat × quantité + frais d'achat (port, commission)
+const costOf = (i) => (i.purchase_price == null && i.purchase_fees == null ? null : Number(i.purchase_price ?? 0) * i.quantity + Number(i.purchase_fees ?? 0));
+// Vente : prix unitaire × quantité − frais de vente
+const isSold = (i) => !!i.sold_date;
+const proceedsOf = (i) => Number(i.sold_price ?? 0) * i.quantity - Number(i.sold_fees ?? 0);
 const sealedPrice = (p) => (p?.price ? { value: p.price, low: p.low ?? null, avg30: null } : null);
 const SOURCE_LABEL = { tcgdex: 'Cardmarket', cardmarket: 'Cardmarket', psa: 'Ventes PSA (eBay US)', manuel: 'Manuel' };
 
@@ -302,7 +307,12 @@ const SPLITS = {
 let currentSplit = 'Catégorie';
 
 async function viewDashboard() {
-  const items = await loadItems();
+  const everything = await loadItems();
+  const items = everything.filter((i) => !isSold(i));
+  const sold = everything.filter(isSold);
+  const soldCosted = sold.filter((i) => costOf(i) != null);
+  const realized = soldCosted.reduce((s, i) => s + proceedsOf(i) - costOf(i), 0);
+  const soldUnits = sold.reduce((s, i) => s + i.quantity, 0);
   let total = 0, cost = 0, costCovered = 0, count = 0, unvalued = 0;
   const byCat = { carte: 0, gradee: 0, scelle: 0 };
   for (const i of items) {
@@ -311,7 +321,7 @@ async function viewDashboard() {
       const v = i.quantity * Number(i.current.value);
       total += v;
       byCat[i.category] += v;
-      if (i.purchase_price != null) { cost += i.quantity * Number(i.purchase_price); costCovered += v; }
+      if (costOf(i) != null) { cost += costOf(i); costCovered += v; }
     } else unvalued++;
   }
   const gain = costCovered - cost;
@@ -329,7 +339,8 @@ async function viewDashboard() {
         ${Object.entries(CATEGORIES).map(([k, l]) => `<div class="tile"><div class="label">${l}</div><div class="val">${eur(byCat[k])}</div></div>`).join('')}
       </div>
       ${cost > 0 ? `<div class="card small">Sur les éléments dont tu as saisi le prix d'achat : payé ${eur(cost)}, valeur ${eur(costCovered)},
-        <strong class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${eur(gain)}</strong></div>` : ''}
+        <strong class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${eur(gain)}</strong> <span class="muted">(latente, frais d'achat inclus)</span></div>` : ''}
+      ${sold.length ? `<a class="card small" style="display:block;color:inherit;text-decoration:none" href="#/catalogue/vendus">Ventes : ${soldUnits} objet${soldUnits > 1 ? 's' : ''} vendu${soldUnits > 1 ? 's' : ''} pour ${eur(sold.reduce((s, i) => s + proceedsOf(i), 0))} net${soldCosted.length ? `, plus-value réalisée <strong class="${realized >= 0 ? 'up' : 'down'}">${realized >= 0 ? '+' : ''}${eur(realized)}</strong>` : ''}${soldCosted.length < sold.length ? ` <span class="muted">(${sold.length - soldCosted.length} sans prix d'achat, hors calcul)</span>` : ''}</a>` : ''}
     </section>
     ${stale.length ? `<details class="card reminder">
       <summary><strong>${stale.length} valeur${stale.length > 1 ? 's' : ''} à mettre à jour</strong>
@@ -342,6 +353,9 @@ async function viewDashboard() {
     <h2>Évolution de la valeur totale</h2>
     <div class="seg" id="ranges">${Object.keys(RANGES).map((r) => `<button aria-pressed="${r === currentRange}">${r}</button>`).join('')}</div>
     <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
+    <h2>Ce qui bouge</h2>
+    <div class="seg" id="moves-range">${Object.keys(MOVE_RANGES).map((r) => `<button aria-pressed="${r === currentMove}">${r}</button>`).join('')}</div>
+    <div id="moves"><p class="muted small">Chargement…</p></div>
     <h2>Les plus précieux</h2>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
     <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
@@ -367,6 +381,13 @@ async function viewDashboard() {
     const first = pts.findIndex((p) => p.v > 0);
     lineChart(el, first < 0 ? [] : pts.slice(first), { label: 'Valeur totale' });
   };
+  showMoves(items);
+  document.getElementById('moves-range').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    currentMove = e.target.textContent;
+    document.querySelectorAll('#moves-range button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    showMoves(items);
+  });
   document.getElementById('ranges').addEventListener('click', (e) => {
     if (e.target.tagName !== 'BUTTON') return;
     currentRange = e.target.textContent;
@@ -374,6 +395,47 @@ async function viewDashboard() {
     drawChart();
   });
   drawChart();
+}
+
+// Variations : valeur actuelle comparée à celle d'il y a N jours (ajustement inclus, valeur manuelle prioritaire le même jour).
+// Le 9 décembre 2026, la base des prix a changé (prix moyen pour le scellé, moyenne 30 jours pour les cartes) :
+// on ne compare jamais à une valeur antérieure, le saut viendrait du changement de méthode et non du marché.
+const PRICE_BASIS_DATE = '2026-12-09';
+const MOVE_RANGES = { '7 jours': 7, '30 jours': 30 };
+let currentMove = '7 jours';
+let historyCache = null;
+async function showMoves(items) {
+  const el = document.getElementById('moves');
+  if (!el) return;
+  historyCache ??= selectAll(() => sb.from('price_history').select('item_id,date,value,source').order('id'));
+  let hist;
+  try { hist = await historyCache; } catch (e) { historyCache = null; el.innerHTML = `<p class="muted small">${esc(e.message ?? e)}</p>`; return; }
+  const ref = [daysAgo(MOVE_RANGES[currentMove]), PRICE_BASIS_DATE].sort()[1];
+  if (ref >= today()) { el.innerHTML = `<p class="muted small">Pas encore d'historique comparable : la méthode de prix a changé le ${frDate(PRICE_BASIS_DATE)}. Les variations apparaîtront dès demain.</p>`; return; }
+  const byItem = new Map();
+  for (const h of hist) {
+    if (h.date > ref) continue;
+    const b = byItem.get(h.item_id);
+    if (!b || h.date > b.date || (h.date === b.date && h.source === 'manuel')) byItem.set(h.item_id, h);
+  }
+  const moves = items.filter((i) => i.current).map((i) => {
+    const h = byItem.get(i.id);
+    if (!h || h.date < PRICE_BASIS_DATE && h.source !== 'manuel') return null;
+    const before = h.source === 'manuel' ? Number(h.value) : applyAdjust(h.value, i.price_adjust);
+    const now = Number(i.current.value);
+    if (!before || Math.abs(now - before) < 0.005) return null;
+    return { i, delta: (now - before) * i.quantity, pct: ((now - before) / before) * 100 };
+  }).filter(Boolean);
+  const up = moves.filter((m) => m.delta > 0).sort((a, b) => b.delta - a.delta).slice(0, 5);
+  const down = moves.filter((m) => m.delta < 0).sort((a, b) => a.delta - b.delta).slice(0, 5);
+  const net = moves.reduce((s, m) => s + m.delta, 0);
+  const row = (m) => `<li><a href="#/item/${m.i.id}"><span>${flag(m.i.language)} ${esc(m.i.name)}${m.i.quantity > 1 ? ` <span class="muted">×${m.i.quantity}</span>` : ''}<br><span class="sub">${esc(describe(m.i))}</span></span>
+    <span class="price ${m.delta > 0 ? 'up' : 'down'}">${m.delta > 0 ? '+' : ''}${eur(m.delta)}<br><span class="sub">${m.pct > 0 ? '+' : ''}${m.pct.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</span></span></a></li>`;
+  el.innerHTML = moves.length ? `
+    <p class="small">Depuis le ${frDate(ref)} : <strong class="${net >= 0 ? 'up' : 'down'}">${net >= 0 ? '+' : ''}${eur(net)}</strong> sur ${moves.length} élément${moves.length > 1 ? 's' : ''} dont la valeur a changé.</p>
+    ${up.length ? `<h3>Hausses</h3><ul class="list moves">${up.map(row).join('')}</ul>` : ''}
+    ${down.length ? `<h3>Baisses</h3><ul class="list moves">${down.map(row).join('')}</ul>` : ''}`
+    : `<p class="muted small">Aucune variation depuis le ${frDate(ref)}.</p>`;
 }
 
 // Rappel : valeur manuelle de plus de 3 mois, ou aucune valeur
@@ -392,6 +454,7 @@ function describe(i) {
   if (i.card_number) parts.push(i.card_number);
   if (i.category === 'gradee' && (i.grader || i.grade)) parts.push(`${i.grader ?? ''} ${i.grade ?? ''}`.trim());
   if (i.category === 'scelle' && i.product_type) parts.push(i.product_type);
+  if (isSold(i)) parts.push(`vendu le ${frDate(i.sold_date)}`);
   if (i.variant && i.variant !== 'normal' && i.variant !== 'holo') parts.push(VARIANTS[i.variant] ?? i.variant);
   if (i.price_adjust != null && Number(i.price_adjust) !== 0) parts.push(`prix ${fmtAdjust(Number(i.price_adjust))}`);
   return parts.join(' · ');
@@ -404,7 +467,7 @@ function itemList(items, note = null) {
         : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}">${CATEGORIES[i.category]}</span>`}
       <span><span class="name">${flag(i.language)} ${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
         <span class="sub">${esc(describe(i))}</span>${note ? `<br><span class="sub stale">${esc(note(i))}</span>` : ''}</span>
-      <span class="price">${i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
+      <span class="price">${isSold(i) ? `${eur(proceedsOf(i))}<br><span class="sub">vendu</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
     </a></li>`).join('')}</ul>`;
 }
 
@@ -422,12 +485,13 @@ async function hydrateThumbs() {
 // ---------------------------------------------------------------------------
 const catState = { q: '', cat: '', sort: 'valeur' };
 
-async function viewCatalogue() {
+async function viewCatalogue(filter) {
+  if (filter) catState.cat = filter;
   const items = await loadItems();
   app.innerHTML = `
     <input id="q" type="search" placeholder="Rechercher (nom, extension, numéro)" value="${esc(catState.q)}">
     <div class="seg" id="cats">
-      ${[['', 'Tout'], ...Object.entries(CATEGORIES)].map(([k, l]) => `<button data-cat="${k}" aria-pressed="${catState.cat === k}">${l}</button>`).join('')}
+      ${[['', 'Tout'], ...Object.entries(CATEGORIES), ['doublons', 'Doublons'], ['vendus', 'Vendus']].map(([k, l]) => `<button data-cat="${k}" aria-pressed="${catState.cat === k}">${l}</button>`).join('')}
     </div>
     <select id="sort" aria-label="Trier">
       <option value="valeur">Valeur décroissante</option>
@@ -441,9 +505,11 @@ async function viewCatalogue() {
 
   const render = () => {
     const q = catState.q.toLowerCase();
-    let list = items.filter((i) => (!catState.cat || i.category === catState.cat) &&
+    const dup = duplicates(items);
+    let list = items.filter((i) => (catState.cat === 'vendus' ? isSold(i) : !isSold(i)) &&
+      (!catState.cat || catState.cat === 'vendus' || (catState.cat === 'doublons' ? dup.ids.has(i.id) : i.category === catState.cat)) &&
       (!q || `${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.notes ?? ''}`.toLowerCase().includes(q)));
-    const val = (i) => (i.current ? i.current.value * i.quantity : -1);
+    const val = (i) => (isSold(i) ? proceedsOf(i) : i.current ? i.current.value * i.quantity : -1);
     const sorters = {
       valeur: (a, b) => val(b) - val(a),
       nom: (a, b) => a.name.localeCompare(b.name, 'fr'),
@@ -452,7 +518,12 @@ async function viewCatalogue() {
     };
     list = [...list].sort(sorters[catState.sort]);
     const sum = list.reduce((s, i) => s + Math.max(val(i), 0), 0);
-    document.getElementById('count').textContent = `${list.length} ligne${list.length > 1 ? 's' : ''} · ${eur(sum)}`;
+    const lines = `${list.length} ligne${list.length > 1 ? 's' : ''}`;
+    document.getElementById('count').textContent = catState.cat === 'doublons'
+      ? `${dup.groups} carte${dup.groups > 1 ? 's' : ''} en plusieurs exemplaires · ${dup.extra} exemplaire${dup.extra > 1 ? 's' : ''} en trop, valeur ${eur(dup.extraValue)}${q ? ` (recherche : ${lines})` : ''}`
+      : catState.cat === 'vendus'
+        ? `${lines} · ${eur(list.reduce((s, i) => s + proceedsOf(i), 0))} de ventes nettes`
+        : `${lines} · ${eur(sum)}`;
     document.getElementById('results').innerHTML = list.length ? itemList(list) : '<p class="muted">Aucun élément.</p>';
     hydrateThumbs();
   };
@@ -518,7 +589,9 @@ function ownedBySet(items) {
     const set = setIdOf(i.tcgdex_id);
     if (!bySet.has(set)) bySet.set(set, new Map());
     const cards = bySet.get(set), d = acquiredOn(i), c = cards.get(i.tcgdex_id);
-    if (!c || d < c.date) cards.set(i.tcgdex_id, { date: d, dated: !!i.purchase_date, itemId: i.id });
+    const variants = c?.variants ?? new Set();
+    variants.add(i.variant ?? null);
+    if (!c || d < c.date) cards.set(i.tcgdex_id, { date: d, dated: !!i.purchase_date, itemId: i.id, variants });
   }
   return bySet;
 }
@@ -540,13 +613,14 @@ function setGroups(sets) {
   return groups;
 }
 
-function progress({ have, total, pct }) {
+function progress({ have, total, pct }, unit = 'carte') {
+  const miss = total - have, fem = unit === 'carte' ? 'e' : '';
   return `<div class="bar" role="img" aria-label="${fmtPct(pct)} acquis"><span style="width:${pct.toFixed(2)}%"></span></div>
-    <div class="small"><strong>${have} / ${total} cartes</strong> · ${fmtPct(pct)} acquis · <span class="muted">${total - have} manquante${total - have > 1 ? 's' : ''} (${fmtPct(100 - pct)})</span></div>`;
+    <div class="small"><strong>${have} / ${total} ${unit}s</strong> · ${fmtPct(pct)} acquis · <span class="muted">${miss} manquant${fem}${miss > 1 ? 's' : ''} (${fmtPct(100 - pct)})</span></div>`;
 }
 
 async function viewSets() {
-  const owned = ownedBySet(await loadItems());
+  const owned = ownedBySet((await loadItems()).filter((i) => !isSold(i)));
   if (!owned.size) {
     app.innerHTML = '<p class="muted">Aucune carte reliée à une fiche TCGdex pour l\'instant.</p>';
     return;
@@ -569,12 +643,46 @@ async function viewSets() {
     ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (TCGdex ne répond pas) : recharge la page.</p>` : ''}`;
 }
 
+// Fiches détaillées des cartes d'un set (variantes et prix), gardées 12 h sur le téléphone.
+// Une requête TCGdex par carte : l'API ne donne ni prix ni variantes dans la liste d'un set.
+async function getSetDetails(set, onProgress) {
+  const key = `setdetails:${set.id}`;
+  try {
+    const c = JSON.parse(localStorage.getItem(key));
+    if (c && Date.now() - c.t < 12 * 3600e3 && Object.keys(c.cards).length === (set.cards ?? []).length) return c.cards;
+  } catch { /* cache illisible : on recharge */ }
+  const cards = {}, queue = [...(set.cards ?? [])];
+  let done = 0;
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) {
+      const c = queue.shift();
+      const d = await fetchCard(c.id).catch(() => null);
+      if (d) {
+        const v = d.variants ?? {}, cm = d.pricing?.cardmarket;
+        cards[c.id] = {
+          v: ['normal', 'holo', 'reverse'].filter((k) => v[k]),
+          p: pickPrice(cm, 'normal')?.value ?? null,
+          pr: v.reverse ? pickPrice(cm, 'reverse')?.value ?? null : null,
+        };
+      }
+      onProgress?.(++done, set.cards.length);
+    }
+  }));
+  if (Object.keys(cards).length === set.cards.length) {
+    try { localStorage.setItem(key, JSON.stringify({ t: Date.now(), cards })); } catch { /* stockage plein */ }
+  }
+  return cards;
+}
+
+const VARIANT_SHORT = { normal: 'normale', holo: 'holo', reverse: 'reverse' };
+
 async function viewSet(key) {
-  const owned = ownedBySet(await loadItems());
+  const owned = ownedBySet((await loadItems()).filter((i) => !isSold(i)));
   app.innerHTML = '<p class="muted">Chargement…</p>';
   const [sets, logos] = await Promise.all([Promise.all(key.split('+').map((id) => getSet(id))), getSetLogos()]);
   const st = setStats(sets, owned);
   const name = sets.length > 1 ? `${sets[0].name} : set complet` : sets[0].name;
+  let details = null, mode = 'cards', tab = 'miss';
 
   // Chronologie : nombre de cartes différentes possédées à chaque date d'acquisition
   const mineInSet = st.cards.filter((c) => st.mine.has(c.id)).map((c) => st.mine.get(c.id)).sort((a, b) => a.date.localeCompare(b.date));
@@ -588,25 +696,38 @@ async function viewSet(key) {
   if (points.length && points[points.length - 1].d < today()) points.push({ ...points[points.length - 1], d: today() });
   const undated = mineInSet.filter((c) => !c.dated).length;
 
+  // Emplacements à remplir : une carte (mode cartes) ou une carte dans une variante (master set)
+  const slotsOf = (cards) => cards.flatMap((c) => {
+    const d = details?.[c.id], mine = st.mine.get(c.id);
+    if (mode === 'cards') return [{ c, variant: null, price: d ? d.p ?? d.pr : null, have: !!mine }];
+    const variants = d?.v.length ? d.v : ['normal'];
+    return variants.map((v) => ({
+      c, variant: v, price: d ? (v === 'reverse' ? d.pr : d.p) : null,
+      // Variante non renseignée sur l'élément : on la compte comme la version de base
+      have: !!mine && (mine.variants.has(v) || (v !== 'reverse' && mine.variants.has(null))),
+    }));
+  });
+  const statsOf = (slots) => {
+    const have = slots.filter((s) => s.have).length, total = slots.length;
+    const missing = slots.filter((s) => !s.have);
+    return { have, total, pct: total ? (have / total) * 100 : 0, cost: missing.reduce((s, x) => s + (x.price ?? 0), 0), unpriced: missing.filter((x) => x.price == null).length };
+  };
+
   app.innerHTML = `
     <p><a href="#/sets">← Mes sets</a></p>
     ${logoImg(logos[sets[0].id], 'setlogo big')}
     <h2>${esc(name)}</h2>
-    <div class="tiles">
-      <div class="tile"><div class="label">Cartes</div><div class="val">${st.have} / ${st.total}</div></div>
-      <div class="tile"><div class="label">Acquis</div><div class="val">${fmtPct(st.pct)}</div></div>
-      <div class="tile"><div class="label">Manquant</div><div class="val">${fmtPct(100 - st.pct)}</div><div class="label">${st.total - st.have} carte${st.total - st.have > 1 ? 's' : ''}</div></div>
+    <div class="seg" id="mode">
+      <button data-m="cards" aria-pressed="true">Cartes</button>
+      <button data-m="master" aria-pressed="false" disabled>Master set (variantes)</button>
     </div>
-    ${progress(st)}
-    ${sets.length > 1 ? sets.map((s) => `<h3>${logoImg(logos[s.id], 'setlogo inline')}${esc(s.name)}</h3>${progress(setStats([s], owned))}`).join('') : ''}
+    <div id="summary"></div>
+    <p class="muted small" id="loadinfo">Chargement des prix et des variantes…</p>
     <h2>Progression dans le temps</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
-    <p class="muted small">Chaque carte est datée par sa date d'achat, à défaut par sa date d'ajout dans l'appli.
+    <p class="muted small">Chaque carte est datée par sa date d'achat, à défaut par sa date d'ajout dans l'appli. La courbe compte les cartes, sans les variantes.
       ${undated ? `${undated} carte${undated > 1 ? 's' : ''} sur ${st.have} ${undated > 1 ? 'n\'ont' : 'n\'a'} pas de date d'achat : renseigne-la dans la fiche pour une chronologie exacte.` : ''}</p>
-    <div class="seg" id="tabs">
-      <button data-t="miss" aria-pressed="true">Manquantes (${st.total - st.have})</button>
-      <button data-t="have" aria-pressed="false">Acquises (${st.have})</button>
-    </div>
+    <div class="seg" id="tabs"></div>
     <div id="grid"></div>`;
 
   lineChart(document.getElementById('chart'), points, {
@@ -615,23 +736,84 @@ async function viewSet(key) {
     single: (p) => `Toutes tes cartes de ce set ont la même date (${frDate(p.d)}) : ${p.n}/${st.total} cartes, ${fmtPct(p.v)}. La courbe apparaîtra avec tes prochains ajouts.`,
   });
 
-  const drawGrid = (tab) => {
+  const unit = () => (mode === 'cards' ? 'carte' : 'emplacement');
+  const draw = () => {
+    if (!document.getElementById('summary')) return;
+    const all = statsOf(slotsOf(st.cards));
+    const u = unit(), miss = all.total - all.have;
+    document.getElementById('summary').innerHTML = `
+      <div class="tiles">
+        <div class="tile"><div class="label">${mode === 'cards' ? 'Cartes' : 'Cartes et variantes'}</div><div class="val">${all.have} / ${all.total}</div></div>
+        <div class="tile"><div class="label">Acquis</div><div class="val">${fmtPct(all.pct)}</div><div class="label">manque ${fmtPct(100 - all.pct)}</div></div>
+        <div class="tile"><div class="label">Pour compléter</div><div class="val">${details ? `≈ ${eur(all.cost)}` : '…'}</div><div class="label">${miss} ${u}${miss > 1 ? 's' : ''}</div></div>
+      </div>
+      ${progress(all, u)}
+      ${sets.length > 1 ? sets.map((s) => { const x = statsOf(slotsOf(s.cards ?? [])); return `<h3>${logoImg(logos[s.id], 'setlogo inline')}${esc(s.name)}</h3>${progress(x, u)}${details ? `<div class="small muted">Pour compléter : ≈ ${eur(x.cost)}</div>` : ''}`; }).join('') : ''}
+      ${details && all.unpriced ? `<p class="small muted">${all.unpriced} ${u}${all.unpriced > 1 ? 's' : ''} manquant${all.unpriced > 1 ? 's' : ''} sans prix Cardmarket ne ${all.unpriced > 1 ? 'sont' : 'est'} pas compté${all.unpriced > 1 ? 's' : ''} dans le coût.</p>` : ''}`;
+    document.getElementById('tabs').innerHTML = `
+      <button data-t="miss" aria-pressed="${tab === 'miss'}">Manquant${miss > 1 ? 's' : ''} (${miss})</button>
+      <button data-t="have" aria-pressed="${tab === 'have'}">Acquis (${all.have})</button>`;
     document.getElementById('grid').innerHTML = sets.map((s) => {
-      const cards = (s.cards ?? []).filter((c) => st.mine.has(c.id) === (tab === 'have'));
-      return `${sets.length > 1 ? `<h3>${esc(s.name)} (${cards.length})</h3>` : ''}
-        ${cards.length ? `<div class="results">${cards.map((c) => {
+      let slots = slotsOf(s.cards ?? []).filter((x) => x.have === (tab === 'have'));
+      // Manquantes : de la moins chère à la plus chère (sans prix à la fin)
+      if (tab === 'miss' && details) slots = slots.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
+      return `${sets.length > 1 ? `<h3>${esc(s.name)} (${slots.length})</h3>` : ''}
+        ${slots.length ? `<div class="results">${slots.map(({ c, variant, price }) => {
           const img = c.image ? `<img loading="lazy" alt="" onerror="noImg(this)" src="${esc(imgUrl(c.image))}">` : '<div class="noimg">Pas d\'image</div>';
-          const cap = `<div class="cap">${esc(c.localId)} · ${esc(c.name)}</div>`;
+          const cap = `<div class="cap">${esc(c.localId)} · ${esc(c.name)}${variant ? ` <span class="muted">(${VARIANT_SHORT[variant]})</span>` : ''}${details ? `<br><strong>${price != null ? eur(price) : 'sans prix'}</strong>` : ''}</div>`;
           return tab === 'have' ? `<a href="#/item/${st.mine.get(c.id).itemId}">${img}${cap}</a>` : `<div class="missing">${img}${cap}</div>`;
-        }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Aucune carte acquise.' : 'Aucune carte manquante : set complet !'}</p>`}`;
+        }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Rien d\'acquis pour l\'instant.' : 'Rien ne manque : complet !'}</p>`}`;
     }).join('');
   };
   document.getElementById('tabs').addEventListener('click', (e) => {
     if (e.target.tagName !== 'BUTTON') return;
-    document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
-    drawGrid(e.target.dataset.t);
+    tab = e.target.dataset.t;
+    draw();
   });
-  drawGrid('miss');
+  document.getElementById('mode').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON' || e.target.disabled) return;
+    mode = e.target.dataset.m;
+    document.querySelectorAll('#mode button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    draw();
+  });
+  draw();
+
+  // Prix et variantes : chargés après l'affichage
+  const totalCards = st.cards.length;
+  const progressBy = new Map();
+  const parts = await Promise.all(sets.map((s) => getSetDetails(s, (done) => {
+    progressBy.set(s.id, done);
+    const el = document.getElementById('loadinfo');
+    if (el) el.textContent = `Chargement des prix et des variantes : ${[...progressBy.values()].reduce((a, b) => a + b, 0)}/${totalCards}…`;
+  })));
+  if (!document.getElementById('loadinfo')) return;
+  details = Object.assign({}, ...parts);
+  const missingDetails = totalCards - Object.keys(details).length;
+  document.getElementById('loadinfo').textContent = `Prix : moyenne des ventes Cardmarket sur 30 jours, toutes langues confondues.${missingDetails ? ` ${missingDetails} carte${missingDetails > 1 ? 's' : ''} non chargée${missingDetails > 1 ? 's' : ''} (TCGdex ne répond pas) : recharge la page plus tard.` : ''} Le master set compte chaque variante que TCGdex indique (normale, holo, reverse).`;
+  document.querySelector('#mode [data-m=master]').disabled = false;
+  draw();
+}
+
+// Doublons : cartes (non gradées, non vendues) détenues en plus d'un exemplaire, même carte, variante et langue
+function duplicates(items) {
+  const groups = new Map();
+  for (const i of items) {
+    if (i.category !== 'carte' || isSold(i)) continue;
+    const k = [i.tcgdex_id || norm(i.name), i.variant ?? '', i.language ?? 'FR'].join('|');
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(i);
+  }
+  const res = { ids: new Set(), groups: 0, extra: 0, extraValue: 0 };
+  for (const g of groups.values()) {
+    const qty = g.reduce((s, i) => s + i.quantity, 0);
+    if (qty < 2) continue;
+    res.groups++;
+    res.extra += qty - 1;
+    const unit = g.find((i) => i.current)?.current.value;
+    if (unit != null) res.extraValue += (qty - 1) * Number(unit);
+    g.forEach((i) => res.ids.add(i.id));
+  }
+  return res;
 }
 
 // ---------------------------------------------------------------------------
@@ -759,6 +941,7 @@ async function showItemForm(body, item, card = null) {
         <div><label for="f-pp">Prix d'achat unitaire (€)</label><input id="f-pp" name="purchase_price" inputmode="decimal" value="${item.purchase_price ?? ''}"></div>
         <div><label for="f-pd">Date d'achat</label><input id="f-pd" name="purchase_date" type="date" value="${item.purchase_date ?? ''}"></div>
       </div>
+      <div><label for="f-fees">Frais d'achat pour toute la ligne (€, facultatif)</label><input id="f-fees" name="purchase_fees" inputmode="decimal" placeholder="Port, commission…" value="${item.purchase_fees != null ? esc(String(item.purchase_fees).replace('.', ',')) : ''}"></div>
       ${autoPriced ? `<div class="card small" id="pricepreview">Prix Cardmarket : chargement…</div>` : ''}
       ${!editing && !autoPriced ? `<div id="valbox"><label for="f-val">Valeur actuelle unitaire (€)</label><input id="f-val" name="value" inputmode="decimal" placeholder="Ta propre estimation"></div>` : ''}
       ${autoPriced && !editing ? `<p class="muted small">Si la langue n'est pas FR ou l'état pas Near Mint, le prix Cardmarket reste une référence générale : tu pourras ajouter une valeur manuelle depuis la fiche.</p>` : ''}
@@ -888,6 +1071,10 @@ async function showItemForm(body, item, card = null) {
         image_url: isAutoImage(defaults.image_url) ? defaults.image_url : null,
         notes: f.get('notes')?.trim() || null,
       };
+      const fees = num(f.get('purchase_fees'));
+      if (fees != null && !(fees >= 0)) throw new Error('frais d\'achat : un montant positif');
+      // Colonnes ajoutées par le bloc 8 du schéma : envoyées seulement si renseignées ou déjà présentes
+      if (fees != null || 'purchase_fees' in item) row.purchase_fees = fees;
       const adj = parseAdjust(f.get('price_adjust'));
       // Colonne ajoutée par le bloc 7 du schéma : envoyée seulement si renseignée ou déjà présente
       if (adj != null || 'price_adjust' in item) row.price_adjust = adj;
@@ -944,7 +1131,8 @@ async function viewItem(id) {
   const img = i.image_url ? imgUrl(i.image_url, 'high') : await photoUrl(i.photo_path);
   const photo = i.image_url && i.photo_path ? await photoUrl(i.photo_path) : null;
   const cur = i.current;
-  const gain = cur && i.purchase_price != null ? (cur.value - i.purchase_price) * i.quantity : null;
+  const cost = costOf(i);
+  const gain = isSold(i) ? (cost != null ? proceedsOf(i) - cost : null) : cur && cost != null ? cur.value * i.quantity - cost : null;
 
   // Une valeur par jour pour la courbe (le manuel l'emporte le même jour)
   const adjusted = cur && cur.source !== 'manuel' && i.price_adjust != null && Number(i.price_adjust) !== 0;
@@ -963,11 +1151,12 @@ async function viewItem(id) {
       <div class="tiles">
         <div class="tile"><div class="label">Valeur unitaire</div><div class="val">${eur(cur?.value)}</div></div>
         <div class="tile"><div class="label">Total (×${i.quantity})</div><div class="val">${cur ? eur(cur.value * i.quantity) : '—'}</div></div>
-        <div class="tile"><div class="label">Plus-value</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div></div>
+        <div class="tile"><div class="label">Plus-value${isSold(i) ? ' réalisée' : ''}</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div></div>
       </div>
       ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'moyenne des ventes Cardmarket sur 30 jours'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 && cur.source !== 'tcgdex' ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
-    ${staleNote(i) && cur ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
+    ${isSold(i) ? `<div class="notice">Vendu le ${frDate(i.sold_date)} : ${i.quantity} × ${eur(i.sold_price)}${i.sold_fees ? `, frais de vente ${eur(i.sold_fees)}` : ''}, soit ${eur(proceedsOf(i))} net. Cet objet ne compte plus dans la valeur de ta collection. <button class="link" id="unsell">Annuler la vente</button></div>` : ''}
+    ${staleNote(i) && cur && !isSold(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
     <div id="cmstats"></div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
@@ -990,11 +1179,28 @@ async function viewItem(id) {
       ${i.language ? `<dt>Langue</dt><dd>${FLAGS[i.language] ?? ''} ${esc(i.language)}</dd>` : ''}
       ${i.condition ? `<dt>État</dt><dd>${esc(i.condition)}</dd>` : ''}
       ${i.purchase_price != null ? `<dt>Prix d'achat</dt><dd>${eur(i.purchase_price)} l'unité${i.purchase_date ? ` le ${new Date(i.purchase_date + 'T00:00:00').toLocaleDateString('fr-FR')}` : ''}</dd>` : ''}
+      ${i.purchase_fees != null ? `<dt>Frais d'achat</dt><dd>${eur(i.purchase_fees)} pour la ligne</dd>` : ''}
+      ${cost != null ? `<dt>Coût de revient</dt><dd>${eur(cost)}</dd>` : ''}
       ${i.tcgdex_id ? `<dt>Référence</dt><dd>${esc(i.tcgdex_id)}</dd>` : ''}
       ${i.tcgplayer_id ? `<dt>Fiche TCGplayer</dt><dd><a href="https://www.tcgplayer.com/product/${Number(i.tcgplayer_id)}" target="_blank" rel="noopener">${Number(i.tcgplayer_id)}</a></dd>` : ''}
       ${i.notes ? `<dt>Notes</dt><dd>${esc(i.notes)}</dd>` : ''}
     </dl>
     ${photo ? `<h2>Ma photo</h2><img class="big" onerror="this.remove()" alt="Photo personnelle" src="${esc(photo)}">` : ''}
+    ${isSold(i) ? '' : `<details class="card" style="margin-top:20px" id="sellbox">
+      <summary><strong>Marquer comme vendu</strong></summary>
+      <form id="sell" class="stack" style="margin-top:10px">
+        <div class="row2">
+          <div><label for="s-q">Quantité vendue</label><input id="s-q" name="q" type="number" min="1" max="${i.quantity}" value="${i.quantity}" required></div>
+          <div><label for="s-date">Date de vente</label><input id="s-date" name="date" type="date" value="${today()}" required></div>
+        </div>
+        <div class="row2">
+          <div><label for="s-price">Prix de vente unitaire (€)</label><input id="s-price" name="price" inputmode="decimal" value="${cur ? String(cur.value).replace('.', ',') : ''}" required></div>
+          <div><label for="s-fees">Frais de vente (€)</label><input id="s-fees" name="fees" inputmode="decimal" placeholder="Commission, port"></div>
+        </div>
+        <p class="small muted" style="margin:0">Vente partielle : une ligne « vendue » est créée avec la quantité vendue (et sa part des frais d'achat), la ligne d'origine garde le reste.</p>
+        <button class="primary" type="submit">Enregistrer la vente</button>
+      </form>
+    </details>`}
     <div class="stack" style="margin-top:20px">
       <button class="secondary" id="edit">Modifier</button>
       <button class="danger" id="delete">Supprimer de ma collection</button>
@@ -1022,6 +1228,28 @@ async function viewItem(id) {
     invalidate();
     viewItem(id);
   }));
+  document.getElementById('sell')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      await sellItem(i, new FormData(e.target));
+      invalidate();
+      historyCache = null;
+      toast('Vente enregistrée');
+      location.hash = '#/catalogue/vendus';
+    } catch (err) {
+      toast('Erreur : ' + (err.message ?? err), 5000);
+      btn.disabled = false;
+    }
+  });
+  document.getElementById('unsell')?.addEventListener('click', async () => {
+    if (!confirm('Annuler la vente ? L\'objet revient dans ta collection.')) return;
+    const { error } = await sb.from('items').update({ sold_date: null, sold_price: null, sold_fees: null }).eq('id', id);
+    if (error) return toast('Erreur : ' + error.message);
+    invalidate();
+    viewItem(id);
+  });
   document.getElementById('edit').addEventListener('click', () => (location.hash = `#/modifier/${id}`));
   document.getElementById('delete').addEventListener('click', async () => {
     if (!confirm(`Supprimer « ${i.name} » et tout son historique ?`)) return;
@@ -1032,6 +1260,34 @@ async function viewItem(id) {
     toast('Supprimé');
     location.hash = '#/catalogue';
   });
+}
+
+// Vente totale : la ligne est marquée vendue. Vente partielle : une copie vendue (avec son historique
+// de prix) prend la quantité vendue et sa part des frais d'achat ; la ligne d'origine garde le reste.
+async function sellItem(i, f) {
+  const q = parseInt(f.get('q')), price = num(f.get('price')), fees = num(f.get('fees'));
+  if (!(q >= 1 && q <= i.quantity)) throw new Error(`quantité entre 1 et ${i.quantity}`);
+  if (!(price >= 0)) throw new Error('prix de vente invalide');
+  if (fees != null && !(fees >= 0)) throw new Error('frais de vente invalides');
+  const sale = { sold_date: f.get('date'), sold_price: round2(price), sold_fees: fees != null ? round2(fees) : null };
+  if (q === i.quantity) {
+    const { error } = await sb.from('items').update(sale).eq('id', i.id);
+    if (error) throw error;
+    return;
+  }
+  const share = i.purchase_fees != null ? round2((Number(i.purchase_fees) * q) / i.quantity) : null;
+  const { id, created_at, updated_at, user_id, current, ...rest } = i;
+  const copy = { ...rest, ...sale, id: crypto.randomUUID(), quantity: q, purchase_fees: share };
+  const { error } = await sb.from('items').insert(copy);
+  if (error) throw error;
+  const { data: hist, error: e2 } = await sb.from('price_history').select('date,value,low,avg30,source,sales').eq('item_id', i.id);
+  if (e2) throw e2;
+  if (hist.length) {
+    const { error: e3 } = await sb.from('price_history').insert(hist.map((h) => ({ ...h, item_id: copy.id })));
+    if (e3) throw e3;
+  }
+  const { error: e4 } = await sb.from('items').update({ quantity: i.quantity - q, ...(share != null ? { purchase_fees: round2(Number(i.purchase_fees) - share) } : {}) }).eq('id', i.id);
+  if (e4) throw e4;
 }
 
 async function viewEdit(id) {
@@ -1046,7 +1302,7 @@ async function viewEdit(id) {
 // Import / export
 // ---------------------------------------------------------------------------
 const CSV_COLUMNS = ['categorie', 'nom', 'tcgdex_id', 'extension', 'numero', 'variante', 'langue', 'etat',
-  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id', 'tcgplayer_id', 'image', 'ajustement'];
+  'gradeur', 'note_grade', 'type_produit', 'quantite', 'prix_achat', 'date_achat', 'valeur', 'notes', 'cardmarket_id', 'tcgplayer_id', 'image', 'ajustement', 'frais', 'date_vente', 'prix_vente', 'frais_vente'];
 
 function parseCSV(text) {
   const sep = (text.split('\n')[0].match(/;/g) || []).length >= (text.split('\n')[0].match(/,/g) || []).length ? ';' : ',';
@@ -1092,7 +1348,7 @@ async function viewData() {
     <div class="card stack">
       <p class="small">Fichier CSV (séparateur « ; » ou « , ») avec une ligne d'en-tête. Colonnes reconnues :</p>
       <p class="small muted">${CSV_COLUMNS.join(' ; ')}</p>
-      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle. « tcgplayer_id » (gradée PSA anglaise ou japonaise) active le prix PSA automatique. « image » : adresse https d'une image, si l'image officielle manque.</p>
+      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle. « tcgplayer_id » (gradée PSA anglaise ou japonaise) active le prix PSA automatique. « image » : adresse https d'une image, si l'image officielle manque. « ajustement » : % appliqué au prix automatique. « frais » : frais d'achat de toute la ligne. « date_vente », « prix_vente » (unitaire), « frais_vente » : pour un objet vendu.</p>
       <input type="file" id="csv" accept=".csv,text/csv,text/plain">
       <div id="importlog" class="small"></div>
     </div>
@@ -1102,6 +1358,14 @@ async function viewData() {
       <button class="secondary" id="expjson">Sauvegarde complète avec l'historique (JSON)</button>
       <button class="secondary" id="tpl">Modèle d'import vide (CSV)</button>
     </div>
+    <h2>Restaurer une sauvegarde</h2>
+    <form id="restore" class="card stack">
+      <p class="small muted" style="margin:0">Fichier de sauvegarde automatique (.zip téléchargé depuis GitHub, ou .pkbk) ou sauvegarde JSON exportée ci-dessus. Les éléments absents de ta collection sont recréés avec leur historique ; ceux qui existent déjà ne sont pas modifiés.</p>
+      <input type="file" id="bkfile" accept=".zip,.pkbk,.json,application/zip,application/json" required>
+      <input type="password" id="bkpass" autocomplete="off" placeholder="Mot de passe (sauvegarde automatique)">
+      <button class="secondary" type="submit">Restaurer</button>
+      <div id="restorelog" class="small"></div>
+    </form>
     <h2>Compte</h2>
     <p class="muted small">Connecté : ${esc(user.email)}</p>
     <p class="muted small">Version de l'appli : ${APP_VERSION}</p>`;
@@ -1115,9 +1379,29 @@ async function viewData() {
     for (const i of items) {
       lines.push([i.category, i.name, i.tcgdex_id, i.set_name, i.card_number, i.variant, i.language, i.condition,
         i.grader, i.grade, i.product_type, i.quantity, i.purchase_price, i.purchase_date, i.current?.value, i.notes,
-        i.cardmarket_id, i.tcgplayer_id, isTcgdexImage(i.image_url) || (i.tcgplayer_id && i.image_url === tcgplayerImage(i.tcgplayer_id)) ? '' : i.image_url, i.price_adjust, i.current?.date, i.current?.source].map(csvCell).join(';'));
+        i.cardmarket_id, i.tcgplayer_id, isTcgdexImage(i.image_url) || (i.tcgplayer_id && i.image_url === tcgplayerImage(i.tcgplayer_id)) ? '' : i.image_url, i.price_adjust, i.purchase_fees, i.sold_date, i.sold_price, i.sold_fees, i.current?.date, i.current?.source].map(csvCell).join(';'));
     }
     download(`collection-${today()}.csv`, '﻿' + lines.join('\n'), 'text/csv');
+  });
+
+  document.getElementById('restore').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const log = document.getElementById('restorelog');
+    const btn = e.target.querySelector('button');
+    btn.disabled = true;
+    try {
+      log.textContent = 'Lecture du fichier…';
+      const backup = await readBackupFile(document.getElementById('bkfile').files[0], document.getElementById('bkpass').value);
+      const when = backup.exported_at ? new Date(backup.exported_at).toLocaleString('fr-FR') : 'date inconnue';
+      if (!confirm(`Sauvegarde du ${when} : ${backup.items.length} éléments, ${backup.history.length} prix. Restaurer ce qui manque ?`)) { log.textContent = ''; return; }
+      const res = await restoreBackup(backup, (t) => (log.textContent = t));
+      invalidate();
+      log.innerHTML = `<p><strong>Restauration terminée.</strong> ${res.items} élément(s) recréé(s), ${backup.items.length - res.items} déjà présent(s).</p>`;
+    } catch (err) {
+      log.innerHTML = `<p class="down">${esc(err.message ?? err)}</p>`;
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   document.getElementById('expjson').addEventListener('click', async () => {
@@ -1164,6 +1448,60 @@ async function viewData() {
     log.innerHTML = `<p><strong>${ok}</strong> ligne(s) importée(s).${skipped ? ` ${skipped} déjà présente(s), ignorée(s).` : ''}</p>${errors.length ? '<p>Tu peux réimporter le même fichier : seules les lignes manquantes seront ajoutées.</p>' : ''}${errors.length ? `<p class="down">${errors.length} erreur(s) :</p><ul>${errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
     e.target.value = '';
   });
+}
+
+// Sauvegardes : JSON exporté, ou fichier chiffré du relevé (format décrit dans scripts/backup.js),
+// éventuellement dans le zip téléchargé depuis GitHub.
+const streamBytes = async (bytes, transform) => new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(transform)).arrayBuffer());
+async function unzipFirst(buf) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  let end = buf.length - 22;
+  while (end >= 0 && dv.getUint32(end, true) !== 0x06054b50) end--;
+  if (end < 0) throw new Error('fichier zip illisible');
+  const cd = dv.getUint32(end + 16, true);
+  const method = dv.getUint16(cd + 10, true), size = dv.getUint32(cd + 20, true), local = dv.getUint32(cd + 42, true);
+  const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+  const raw = buf.slice(start, start + size);
+  if (method === 0) return raw;
+  if (method === 8) return streamBytes(raw, new DecompressionStream('deflate-raw'));
+  throw new Error('compression zip non gérée');
+}
+async function readBackupFile(file, password) {
+  if (!file) throw new Error('choisis un fichier');
+  let buf = new Uint8Array(await file.arrayBuffer());
+  if (buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 3 && buf[3] === 4) buf = await unzipFirst(buf);
+  const text = new TextDecoder();
+  if (text.decode(buf.slice(0, 5)) === 'PKBK1') {
+    if (!password) throw new Error('ce fichier est chiffré : saisis le mot de passe de la sauvegarde (secret BACKUP_PASSWORD)');
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: buf.slice(5, 21), iterations: 600000, hash: 'SHA-256' },
+      base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    let plain;
+    try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(21, 33) }, key, buf.slice(33)); }
+    catch { throw new Error('mot de passe incorrect, ou fichier abîmé'); }
+    buf = await streamBytes(new Uint8Array(plain), new DecompressionStream('gzip'));
+  }
+  let json;
+  try { json = JSON.parse(text.decode(buf)); } catch { throw new Error('fichier illisible : ce n\'est pas une sauvegarde de la collection'); }
+  if (!Array.isArray(json.items) || !Array.isArray(json.history)) throw new Error('ce fichier n\'est pas une sauvegarde de la collection');
+  return json;
+}
+// Ajoute ce qui manque, sans rien écraser
+async function restoreBackup({ items, history }, log) {
+  const before = new Set((await loadItems(true)).map((i) => i.id));
+  const rows = items.map(({ user_id, current, ...r }) => r);
+  for (let k = 0; k < rows.length; k += 200) {
+    log(`Éléments : ${Math.min(k + 200, rows.length)}/${rows.length}…`);
+    const { error } = await netRetry(() => sb.from('items').upsert(rows.slice(k, k + 200), { onConflict: 'id', ignoreDuplicates: true }));
+    if (error) throw error;
+  }
+  const prices = history.map(({ id, user_id, ...h }) => h);
+  for (let k = 0; k < prices.length; k += 500) {
+    log(`Historique des prix : ${Math.min(k + 500, prices.length)}/${prices.length}…`);
+    const { error } = await netRetry(() => sb.from('price_history').upsert(prices.slice(k, k + 500), { onConflict: 'item_id,date,source', ignoreDuplicates: true }));
+    if (error) throw error;
+  }
+  return { items: rows.filter((r) => !before.has(r.id)).length };
 }
 
 // Clés de doublon : référence TCGdex, Cardmarket ou TCGplayer (+ note pour les gradées), à défaut le nom, et langue,
@@ -1228,6 +1566,14 @@ async function importRow(r) {
     row.image_url ??= tcgplayerImage(row.tcgplayer_id);
   }
   if (r.image) row.image_url = parseImageUrl(r.image);
+  if (r.frais) {
+    row.purchase_fees = num(r.frais);
+    if (!(row.purchase_fees >= 0)) throw new Error(`frais illisibles « ${r.frais} »`);
+  }
+  if (r.date_vente) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(r.date_vente)) throw new Error(`date de vente illisible « ${r.date_vente} » (AAAA-MM-JJ)`);
+    Object.assign(row, { sold_date: r.date_vente, sold_price: num(r.prix_vente), sold_fees: num(r.frais_vente) });
+  }
   if (r.ajustement) {
     row.price_adjust = parseAdjust(r.ajustement);
     if (row.price_adjust == null) throw new Error(`ajustement illisible « ${r.ajustement} »`);

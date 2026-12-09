@@ -57,3 +57,14 @@ Onglet **Données** : un modèle CSV vide est téléchargeable. Avec la colonne 
 | `scripts/build-sealed.js`, `data/scelle.json` | Catalogue Cardmarket du scellé, reconstruit chaque jour (fichiers publics Cardmarket) |
 | `data/noms-pokemon.json` | Noms de Pokémon anglais → français (PokéAPI), pour la recherche |
 | `sw.js`, `manifest.webmanifest`, `icon.svg` | Installation sur téléphone |
+
+## Ajouts (décembre 2026)
+
+- **Sets** : coût estimé pour compléter un set (moyenne des ventes 30 jours de chaque carte manquante), cartes manquantes triées par prix, mode « master set » qui compte chaque variante indiquée par TCGdex (normale, holo, reverse). Prix et variantes chargés carte par carte et gardés 12 h sur le téléphone.
+- **Accueil** : « Ce qui bouge » (hausses et baisses sur 7 et 30 jours, jamais comparées à une valeur antérieure au changement de méthode de prix du 9 décembre 2026) et résumé des ventes.
+- **Ventes** : « Marquer comme vendu » sur la fiche (vente totale ou partielle) ; un objet vendu sort de la valeur et de la courbe à sa date de vente. Filtre « Vendus » dans le catalogue.
+- **Frais d'achat** (port, commission) par ligne, inclus dans le coût de revient et la plus-value.
+- **Doublons** : filtre du catalogue, cartes détenues en plusieurs exemplaires (même carte, variante et langue).
+- **Sauvegarde automatique** : chaque relevé produit une sauvegarde chiffrée (secret `BACKUP_PASSWORD`, 12 caractères au moins), gardée 90 jours dans les « artifacts » du relevé. Restauration : Données → Restaurer une sauvegarde (le zip téléchargé depuis GitHub, avec le mot de passe). Les photos personnelles ne sont pas sauvegardées.
+- Nécessite le bloc 8 de `supabase/schema.sql`.
+

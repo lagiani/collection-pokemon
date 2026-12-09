@@ -56,3 +56,13 @@ alter table public.items add column if not exists price_adjust numeric(6,2) chec
 create or replace view public.item_values with (security_invoker = true) as select distinct on (ph.item_id) ph.item_id, case when ph.source <> 'manuel' and i.price_adjust is not null then round(ph.value * (1 + i.price_adjust / 100), 2)::numeric(10,2) else ph.value end as value, ph.low, ph.avg30, ph.date, ph.source, ph.sales, ph.value as raw_value from public.price_history ph join public.items i on i.id = ph.item_id order by ph.item_id, ph.date desc, (ph.source = 'manuel') desc;
 create or replace function public.collection_history(p_from date, p_step integer default 1) returns table (d date, total numeric) language sql stable security invoker as $$ select g::date as d, coalesce(sum(i.quantity * case when p.source <> 'manuel' and i.price_adjust is not null then p.value * (1 + i.price_adjust / 100) else p.value end), 0) as total from generate_series(p_from::timestamp, current_date::timestamp, make_interval(days => p_step)) g cross join public.items i cross join lateral (select ph.value, ph.source from public.price_history ph where ph.item_id = i.id and ph.date <= g::date order by ph.date desc, (ph.source = 'manuel') desc limit 1) p group by g order by g; $$;
 grant select on public.item_values to authenticated, service_role;
+
+-- 8. Frais d'achat et ventes.
+--    purchase_fees : frais de toute la ligne (port, commission), ajoutés au coût de revient.
+--    sold_date, sold_price (unitaire), sold_fees : un objet vendu sort de la valeur de la collection
+--    à partir de sa date de vente ; la courbe garde sa valeur avant la vente.
+alter table public.items add column if not exists purchase_fees numeric(10,2) check (purchase_fees >= 0);
+alter table public.items add column if not exists sold_date date;
+alter table public.items add column if not exists sold_price numeric(10,2) check (sold_price >= 0);
+alter table public.items add column if not exists sold_fees numeric(10,2) check (sold_fees >= 0);
+create or replace function public.collection_history(p_from date, p_step integer default 1) returns table (d date, total numeric) language sql stable security invoker as $$ select g::date as d, coalesce(sum(i.quantity * case when p.source <> 'manuel' and i.price_adjust is not null then p.value * (1 + i.price_adjust / 100) else p.value end), 0) as total from generate_series(p_from::timestamp, current_date::timestamp, make_interval(days => p_step)) g cross join public.items i cross join lateral (select ph.value, ph.source from public.price_history ph where ph.item_id = i.id and ph.date <= g::date order by ph.date desc, (ph.source = 'manuel') desc limit 1) p where i.sold_date is null or i.sold_date > g::date group by g order by g; $$;
