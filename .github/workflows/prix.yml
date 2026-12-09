@@ -55,6 +55,26 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PPT_API_KEY: ${{ secrets.PPT_API_KEY }}
 
+      # Sauvegarde chiffrée de la collection (secret BACKUP_PASSWORD), gardée 90 jours
+      # dans les « artifacts » du relevé. Sans le secret, l'étape ne fait rien.
+      - name: Sauvegarder la collection
+        id: backup
+        continue-on-error: true
+        run: node scripts/backup.js
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+
+      - name: Publier la sauvegarde
+        if: steps.backup.outcome == 'success' && hashFiles('sauvegarde/*.pkbk') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-collection-${{ github.run_number }}
+          path: sauvegarde/*.pkbk
+          retention-days: 90
+          compression-level: 0
+
       # GitHub désactive les tâches planifiées d'un dépôt public sans activité
       # depuis 60 jours. Si le dernier commit a plus de 45 jours, on en crée un vide.
       - name: Maintien en vie
