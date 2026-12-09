@@ -13,6 +13,8 @@ const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
+// À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
+const APP_VERSION = 15;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1101,7 +1103,8 @@ async function viewData() {
       <button class="secondary" id="tpl">Modèle d'import vide (CSV)</button>
     </div>
     <h2>Compte</h2>
-    <p class="muted small">Connecté : ${esc(user.email)}</p>`;
+    <p class="muted small">Connecté : ${esc(user.email)}</p>
+    <p class="muted small">Version de l'appli : ${APP_VERSION}</p>`;
 
   document.getElementById('tpl').addEventListener('click', () =>
     download('modele-import.csv', '﻿' + CSV_COLUMNS.join(';') + '\n', 'text/csv'));
