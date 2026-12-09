@@ -5,7 +5,7 @@ export const TCGDEX = 'https://api.tcgdex.net/v2/fr';
 // Choisit le prix Cardmarket correspondant à la variante de la carte.
 // Dans TCGdex, les champs « -holo » portent le prix de la version brillante
 // d'une carte qui existe aussi en version normale, c'est-à-dire la reverse.
-// Valeur retenue : la tendance Cardmarket, à défaut la moyenne 30 jours, puis la moyenne.
+// Valeur retenue : la moyenne des ventes sur 30 jours, à défaut la tendance, puis la moyenne.
 export function pickPrice(cardmarket, variant) {
   if (!cardmarket) return null;
   const suffix = variant === 'reverse' ? '-holo' : '';
@@ -13,7 +13,8 @@ export function pickPrice(cardmarket, variant) {
     const v = cardmarket[k + suffix];
     return typeof v === 'number' && v > 0 ? v : null;
   };
-  const value = get('trend') ?? get('avg30') ?? get('avg');
+  // Moyenne des ventes sur 30 jours, à défaut la tendance, puis le prix moyen
+  const value = get('avg30') ?? get('trend') ?? get('avg');
   if (value == null) return null;
   return {
     value: round2(value),

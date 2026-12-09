@@ -2,7 +2,7 @@
 
 Application web, installable sur téléphone, pour cataloguer une collection Pokémon (cartes, cartes gradées, produits scellés) et suivre sa valeur dans le temps.
 
-- **Cartes** : recherche dans la base TCGdex (en français), confirmation par l'image officielle, prix de tendance Cardmarket relevé automatiquement chaque jour.
+- **Cartes** : recherche dans la base TCGdex (en français), confirmation par l'image officielle, moyenne des ventes Cardmarket sur 30 jours relevée automatiquement chaque jour.
 - **Scellé** : recherche en français dans le catalogue Cardmarket (≈ 4 500 produits : ETB, displays, tri-packs, Pokébox…), prix moyen de vente Cardmarket relevé chaque jour (la tendance à défaut).
 - **Gradées PSA (anglaises et japonaises)** : prix médian des ventes PSA de la note sur 30 jours (eBay et Fanatics Collect, via PokemonPriceTracker), converti en euros au taux BCE, relevé chaque jour.
 - **Autres gradées (PCA, Collect Aura…), cartes absentes de TCGdex, produits introuvables** : valeur saisie à la main, avec un historique daté.
@@ -37,7 +37,7 @@ Ouvre l'adresse dans Chrome, menu ⋮ > **Ajouter à l'écran d'accueil**.
 Onglet **Données** : un modèle CSV vide est téléchargeable. Avec la colonne `tcgdex_id` (par ex. `sv03.5-173`), le nom, l'extension, l'image et le prix sont complétés automatiquement. `import-test.csv` contient les 18 éléments de test.
 
 ## À savoir sur les prix
-- La valeur d'une carte est le **prix de tendance Cardmarket** fourni par TCGdex, pour la variante choisie (normale, reverse, holo). À notre connaissance, le guide de prix Cardmarket mélange les langues et ne distingue pas l'état : c'est une référence de marché, pas le prix de vente de ta carte précise. Une valeur manuelle saisie le même jour l'emporte.
+- La valeur d'une carte est la **moyenne des ventes Cardmarket sur 30 jours** fournie par TCGdex (la tendance à défaut), pour la variante choisie (normale, reverse, holo). À notre connaissance, le guide de prix Cardmarket mélange les langues et ne distingue pas l'état : c'est une référence de marché, pas le prix de vente de ta carte précise. Une valeur manuelle saisie le même jour l'emporte.
 - Scellé : prix moyen de vente du guide de prix public Cardmarket, la tendance à défaut (le guide public ne publie pas les moyennes 1, 7 et 30 jours du scellé). Il ne distingue pas la langue du produit.
 - **Ajustement** : sur chaque élément, un pourcentage (ex. +30 pour une version française plus chère, −20 pour un état abîmé) s'applique au prix relevé automatiquement, jamais aux valeurs manuelles. L'historique garde le prix brut : modifier l'ajustement recalcule toute la courbe. Nécessite le bloc 7 de `supabase/schema.sql`.
 - Gradées PSA : marché surtout américain, en dollars ; une carte n'est mise à jour que si sa note compte au moins 3 ventes, dont une dans les 90 derniers jours. Sinon, la dernière valeur est conservée. L'offre gratuite (100 crédits par jour, 2 à 4 par carte) suffit pour une vingtaine de cartes. Pour lier une carte, colle l'adresse de sa page tcgplayer.com dans sa fiche. `import-psa.csv` contient les 8 PSA de la collection.
