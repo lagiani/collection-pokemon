@@ -342,7 +342,7 @@ async function viewDashboard() {
     <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
     <h2>Les plus précieux</h2>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
-    <p class="muted small">Valeurs : prix de tendance Cardmarket via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
+    <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
   hydrateThumbs();
 
   const drawDonut = () => donutChart(document.getElementById('donut'), SPLITS[currentSplit](items));
@@ -750,7 +750,7 @@ async function showItemForm(body, item, card = null) {
     const update = () => {
       livePrice = pickPrice(fullCard?.pricing?.cardmarket, form.variant?.value);
       preview.innerHTML = livePrice
-        ? `Prix Cardmarket (${esc(VARIANTS[form.variant?.value] ?? '')}) : <strong>${eur(livePrice.value)}</strong> tendance · ${eur(livePrice.avg30)} moy. 30 j · ${eur(livePrice.low)} plus bas`
+        ? `Prix Cardmarket (${esc(VARIANTS[form.variant?.value] ?? '')}) : <strong>${eur(livePrice.value)}</strong> moyenne des ventes 30 j · ${eur(livePrice.low)} plus bas`
         : 'Pas de prix Cardmarket pour cette variante : ajoute une valeur manuelle depuis la fiche.';
     };
     form.variant?.addEventListener('change', update);
@@ -932,7 +932,7 @@ async function viewItem(id) {
         <div class="tile"><div class="label">Total (×${i.quantity})</div><div class="val">${cur ? eur(cur.value * i.quantity) : '—'}</div></div>
         <div class="tile"><div class="label">Plus-value</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div></div>
       </div>
-      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'tendance Cardmarket'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
+      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'moyenne des ventes Cardmarket sur 30 jours'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 && cur.source !== 'tcgdex' ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
     ${staleNote(i) && cur ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
     <h2>Évolution de la valeur unitaire</h2>
