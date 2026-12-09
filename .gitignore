@@ -1,3 +1,6 @@
 node_modules/
 .DS_Store
 sauvegarde/
+# Fichiers d'import personnels (prix d'achat, vendeurs, certificats) : jamais dans le dépôt public
+import-*.csv
+!import-test.csv
