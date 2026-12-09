@@ -1,6 +1,6 @@
 // Service worker minimal : rend l'application installable et garde l'interface
 // disponible hors ligne. Les données (Supabase, TCGdex) ne sont jamais mises en cache.
-const CACHE = 'collection-v14';
+const CACHE = 'collection-v15';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'chart.js', 'prix.js', 'config.js', 'icon.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
@@ -20,7 +20,9 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // no-cache : GitHub Pages autorise 10 min de cache navigateur ; on revalide à chaque fois
+    // pour ne jamais mélanger d'anciens et de nouveaux fichiers après une mise à jour.
+    fetch(e.request.mode === 'navigate' ? new Request(url.href, { cache: 'no-cache' }) : new Request(e.request, { cache: 'no-cache' }))
       .then((res) => {
         const copy = res.clone();
         caches.open(CACHE).then((c) => c.put(e.request, copy));
