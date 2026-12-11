@@ -14,7 +14,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 16;
+const APP_VERSION = 17;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -336,7 +336,7 @@ async function viewDashboard() {
         <div class="muted small">${count} élément${count > 1 ? 's' : ''}${unvalued ? ` · ${unvalued} sans valeur` : ''}</div>
       </div>
       <div class="tiles">
-        ${Object.entries(CATEGORIES).map(([k, l]) => `<div class="tile"><div class="label">${l}</div><div class="val">${eur(byCat[k])}</div></div>`).join('')}
+        ${Object.entries(CATEGORIES).map(([k, l]) => `<a class="tile" href="#/catalogue/${k}"><div class="label">${l} ›</div><div class="val">${eur(byCat[k])}</div></a>`).join('')}
       </div>
       ${cost > 0 ? `<div class="card small">Sur les éléments dont tu as saisi le prix d'achat : payé ${eur(cost)}, valeur ${eur(costCovered)},
         <strong class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${eur(gain)}</strong> <span class="muted">(latente, frais d'achat inclus)</span></div>` : ''}
@@ -483,16 +483,24 @@ async function hydrateThumbs() {
 // ---------------------------------------------------------------------------
 // Catalogue
 // ---------------------------------------------------------------------------
-const catState = { q: '', cat: '', sort: 'valeur' };
+const catState = { q: '', cat: '', sub: '', sort: 'valeur' };
+// Sous-catégories du catalogue : type de produit (scellé), société de gradation (gradées), extension (cartes)
+const NO_SET = 'Sans extension';
+const SUBS = {
+  scelle: { key: (i) => (PRODUCT_TYPES.includes(i.product_type) ? i.product_type : 'Autre'), order: PRODUCT_TYPES },
+  gradee: { key: (i) => (GRADERS.includes(i.grader) ? i.grader : 'Autre'), order: GRADERS },
+  carte: { key: (i) => i.set_name || NO_SET, select: true },
+};
 
 async function viewCatalogue(filter) {
-  if (filter) catState.cat = filter;
+  if (filter && filter !== catState.cat) { catState.cat = filter; catState.sub = ''; }
   const items = await loadItems();
   app.innerHTML = `
     <input id="q" type="search" placeholder="Rechercher (nom, extension, numéro)" value="${esc(catState.q)}">
     <div class="seg" id="cats">
       ${[['', 'Tout'], ...Object.entries(CATEGORIES), ['doublons', 'Doublons'], ['vendus', 'Vendus']].map(([k, l]) => `<button data-cat="${k}" aria-pressed="${catState.cat === k}">${l}</button>`).join('')}
     </div>
+    <div id="subs"></div>
     <select id="sort" aria-label="Trier">
       <option value="valeur">Valeur décroissante</option>
       <option value="nom">Nom</option>
@@ -503,11 +511,37 @@ async function viewCatalogue(filter) {
     <div id="results"></div>`;
   document.getElementById('sort').value = catState.sort;
 
+  // Ligne des sous-catégories, avec le nombre de lignes de chacune (hors vendus)
+  const renderSubs = () => {
+    const el = document.getElementById('subs');
+    const def = SUBS[catState.cat];
+    if (!def) { el.innerHTML = ''; catState.sub = ''; return; }
+    const counts = new Map();
+    for (const i of items) if (i.category === catState.cat && !isSold(i)) counts.set(def.key(i), (counts.get(def.key(i)) ?? 0) + 1);
+    const keys = def.order ? def.order.filter((k) => counts.has(k))
+      : [...counts.keys()].sort((a, b) => (a === NO_SET) - (b === NO_SET) || a.localeCompare(b, 'fr'));
+    if (catState.sub && !counts.has(catState.sub)) catState.sub = '';
+    const total = [...counts.values()].reduce((a, b) => a + b, 0);
+    el.innerHTML = def.select
+      ? `<select id="sub" aria-label="Extension"><option value="">Toutes les extensions (${total})</option>${keys.map((k) => `<option value="${esc(k)}"${k === catState.sub ? ' selected' : ''}>${esc(k)} (${counts.get(k)})</option>`).join('')}</select>`
+      : `<div class="seg sub">${[['', 'Tout', total], ...keys.map((k) => [k, k, counts.get(k)])].map(([k, l, n]) => `<button data-sub="${esc(k)}" aria-pressed="${catState.sub === k}">${esc(l)} <span class="n">${n}</span></button>`).join('')}</div>`;
+  };
+  document.getElementById('subs').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    catState.sub = b.dataset.sub;
+    document.querySelectorAll('#subs button').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    render();
+  });
+  document.getElementById('subs').addEventListener('change', (e) => { catState.sub = e.target.value; render(); });
+
   const render = () => {
     const q = catState.q.toLowerCase();
+    const sub = SUBS[catState.cat] && catState.sub;
     const dup = duplicates(items);
     let list = items.filter((i) => (catState.cat === 'vendus' ? isSold(i) : !isSold(i)) &&
       (!catState.cat || catState.cat === 'vendus' || (catState.cat === 'doublons' ? dup.ids.has(i.id) : i.category === catState.cat)) &&
+      (!sub || SUBS[catState.cat].key(i) === sub) &&
       (!q || `${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.notes ?? ''}`.toLowerCase().includes(q)));
     const val = (i) => (isSold(i) ? proceedsOf(i) : i.current ? i.current.value * i.quantity : -1);
     const sorters = {
@@ -531,10 +565,13 @@ async function viewCatalogue(filter) {
   document.getElementById('sort').addEventListener('change', (e) => { catState.sort = e.target.value; render(); });
   document.getElementById('cats').addEventListener('click', (e) => {
     if (e.target.tagName !== 'BUTTON') return;
+    if (catState.cat !== e.target.dataset.cat) catState.sub = '';
     catState.cat = e.target.dataset.cat;
     document.querySelectorAll('#cats button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    renderSubs();
     render();
   });
+  renderSubs();
   render();
 }
 

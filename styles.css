@@ -72,6 +72,12 @@ h2:first-child { margin-top: 0; }
 .tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
 .tile .label { font-size: .8rem; color: var(--ink-2); }
+a.tile { color: inherit; text-decoration: none; display: block; }
+a.tile:active { background: var(--line); }
+.seg.sub { margin-top: 0; }
+.seg.sub button { font-size: .85rem; padding: 5px 10px; }
+.seg button .n { opacity: .6; font-size: .8em; margin-left: 2px; }
+#subs select { width: 100%; margin: 0 0 8px; }
 .tile .val { font-weight: 700; font-size: 1.05rem; }
 .up { color: var(--up); }
 .down { color: var(--down); }
