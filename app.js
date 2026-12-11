@@ -14,7 +14,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 17;
+const APP_VERSION = 18;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -23,7 +23,8 @@ const flag = (lang) => `<span class="flag" role="img" title="${esc(lang ?? 'FR')
 const LANG_LABELS = Object.fromEntries(LANGUAGES.map((l) => [l, `${FLAGS[l]} ${l}`]));
 const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor'];
 const GRADERS = ['PSA', 'CGC', 'PCA', 'Collect Aura', 'BGS', 'Autre'];
-const PRODUCT_TYPES = ['Coffret Dresseur d\'Élite', 'Display', 'Booster', 'Tri-pack', 'Coffret', 'Pokébox / Tin', 'Mini-tin', 'Blister', 'Autre'];
+// Blister : un seul booster sous blister (avec ou sans carte promo) ; Duo-pack et Tri-pack : 2 ou 3 boosters
+const PRODUCT_TYPES = ['Coffret Dresseur d\'Élite', 'UPC', 'Display', 'Coffret', 'Booster', 'Blister', 'Duo-pack', 'Tri-pack', 'Pokébox / Tin', 'Mini-tin', 'Autre'];
 
 function toast(msg, ms = 2600) {
   const t = document.getElementById('toast');
@@ -193,7 +194,9 @@ async function searchSealed(query) {
 }
 // Type affiché d'un produit du catalogue (Cardmarket classe les tri-packs et mini-tins plus largement)
 function sealedType(p) {
-  if (/Tri-pack/.test(p.fr)) return 'Tri-pack';
+  if (/ultra.?premium/i.test(`${p.en} ${p.fr}`)) return 'UPC';
+  if (/Tri-pack|3-Pack/i.test(`${p.en} ${p.fr}`)) return 'Tri-pack';
+  if (p.type === 'Blister' && /2-Pack|Duo|Klappblister/i.test(`${p.en} ${p.fr}`)) return 'Duo-pack';
   if (/Mini-tin/.test(p.fr)) return 'Mini-tin';
   if (/Bundle/.test(p.fr)) return 'Coffret';
   return PRODUCT_TYPES.includes(p.type) ? p.type : 'Autre';
