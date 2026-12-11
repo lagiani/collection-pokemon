@@ -203,3 +203,10 @@ h3 { font-size: 1rem; margin: 18px 0 8px; }
 .setlogo { display: block; max-height: 44px; max-width: 160px; object-fit: contain; margin-bottom: 8px; }
 .setlogo.big { max-height: 72px; max-width: 240px; margin: 0 auto 8px; }
 .setlogo.inline { display: inline-block; max-height: 22px; max-width: 80px; vertical-align: middle; margin: 0 8px 0 0; }
+.list.moves li a { grid-template-columns: 1fr auto; }
+.list li .wrow {
+  display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: center;
+  padding: 10px 4px; border-bottom: 1px solid var(--line);
+}
+.list li.wish.hit .wrow { background: color-mix(in srgb, var(--up, #1a7f37) 8%, transparent); }
+.alert { border-left: 4px solid var(--down); }

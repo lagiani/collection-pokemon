@@ -14,7 +14,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -231,12 +231,13 @@ const routes = {
   item: viewItem,
   modifier: viewEdit,
   donnees: viewData,
+  souhaits: viewWishlist,
 };
 
 async function route() {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : name === 'souhaits' ? '' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
@@ -328,7 +329,7 @@ async function viewDashboard() {
     } else unvalued++;
   }
   const gain = costCovered - cost;
-  const stale = items.filter(staleNote).sort((a, b) => (a.current?.date ?? '') .localeCompare(b.current?.date ?? ''));
+  const stale = items.filter((i) => i.current && staleNote(i)).sort((a, b) => (a.current?.date ?? '') .localeCompare(b.current?.date ?? ''));
   const top = items.filter((i) => i.current).sort((a, b) => b.current.value * b.quantity - a.current.value * a.quantity).slice(0, 5);
 
   app.innerHTML = `
@@ -345,9 +346,12 @@ async function viewDashboard() {
         <strong class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${eur(gain)}</strong> <span class="muted">(latente, frais d'achat inclus)</span></div>` : ''}
       ${sold.length ? `<a class="card small" style="display:block;color:inherit;text-decoration:none" href="#/catalogue/vendus">Ventes : ${soldUnits} objet${soldUnits > 1 ? 's' : ''} vendu${soldUnits > 1 ? 's' : ''} pour ${eur(sold.reduce((s, i) => s + proceedsOf(i), 0))} net${soldCosted.length ? `, plus-value réalisée <strong class="${realized >= 0 ? 'up' : 'down'}">${realized >= 0 ? '+' : ''}${eur(realized)}</strong>` : ''}${soldCosted.length < sold.length ? ` <span class="muted">(${sold.length - soldCosted.length} sans prix d'achat, hors calcul)</span>` : ''}</a>` : ''}
     </section>
+    <div id="alerts"></div>
+    <a class="card small" id="wishcard" style="display:block;color:inherit;text-decoration:none" href="#/souhaits">Liste de souhaits ›</a>
+    <div id="todo"></div>
     ${stale.length ? `<details class="card reminder">
       <summary><strong>${stale.length} valeur${stale.length > 1 ? 's' : ''} à mettre à jour</strong>
-        <span class="muted small">: saisie${stale.length > 1 ? 's' : ''} à la main il y a plus de 3 mois, ou absente${stale.length > 1 ? 's' : ''}</span></summary>
+        <span class="muted small">: saisie${stale.length > 1 ? 's' : ''} à la main il y a plus de 3 mois</span></summary>
       ${itemList(stale, staleNote)}
     </details>` : ''}
     <h2>Répartition de la valeur</h2>
@@ -362,7 +366,10 @@ async function viewDashboard() {
     <h2>Les plus précieux</h2>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
     <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
+  showTodo(items);
   hydrateThumbs();
+  showAlerts(items);
+  showWishSummary();
 
   const drawDonut = () => donutChart(document.getElementById('donut'), SPLITS[currentSplit](items));
   document.getElementById('splits').addEventListener('click', (e) => {
@@ -407,14 +414,14 @@ const PRICE_BASIS_DATE = '2026-12-09';
 const MOVE_RANGES = { '7 jours': 7, '30 jours': 30 };
 let currentMove = '7 jours';
 let historyCache = null;
-async function showMoves(items) {
-  const el = document.getElementById('moves');
-  if (!el) return;
+function loadHistory() {
   historyCache ??= selectAll(() => sb.from('price_history').select('item_id,date,value,source').order('id'));
-  let hist;
-  try { hist = await historyCache; } catch (e) { historyCache = null; el.innerHTML = `<p class="muted small">${esc(e.message ?? e)}</p>`; return; }
-  const ref = [daysAgo(MOVE_RANGES[currentMove]), PRICE_BASIS_DATE].sort()[1];
-  if (ref >= today()) { el.innerHTML = `<p class="muted small">Pas encore d'historique comparable : la méthode de prix a changé le ${frDate(PRICE_BASIS_DATE)}. Les variations apparaîtront dès demain.</p>`; return; }
+  return historyCache.catch((e) => { historyCache = null; throw e; });
+}
+// Variation de chaque élément entre sa valeur au jour de référence et sa valeur actuelle
+function computeMoves(items, hist, days) {
+  const ref = [daysAgo(days), PRICE_BASIS_DATE].sort()[1];
+  if (ref >= today()) return { ref, moves: null };
   const byItem = new Map();
   for (const h of hist) {
     if (h.date > ref) continue;
@@ -427,18 +434,84 @@ async function showMoves(items) {
     const before = h.source === 'manuel' ? Number(h.value) : applyAdjust(h.value, i.price_adjust);
     const now = Number(i.current.value);
     if (!before || Math.abs(now - before) < 0.005) return null;
-    return { i, delta: (now - before) * i.quantity, pct: ((now - before) / before) * 100 };
+    return { i, unit: now - before, delta: (now - before) * i.quantity, pct: ((now - before) / before) * 100 };
   }).filter(Boolean);
+  return { ref, moves };
+}
+const moveRow = (m) => `<li><a href="#/item/${m.i.id}"><span>${flag(m.i.language)} ${esc(m.i.name)}${m.i.quantity > 1 ? ` <span class="muted">×${m.i.quantity}</span>` : ''}<br><span class="sub">${esc(describe(m.i))}</span></span>
+    <span class="price ${m.delta > 0 ? 'up' : 'down'}">${m.delta > 0 ? '+' : ''}${eur(m.delta)}<br><span class="sub">${m.pct > 0 ? '+' : ''}${m.pct.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</span></span></a></li>`;
+async function showMoves(items) {
+  const el = document.getElementById('moves');
+  if (!el) return;
+  let hist;
+  try { hist = await loadHistory(); } catch (e) { el.innerHTML = `<p class="muted small">${esc(e.message ?? e)}</p>`; return; }
+  const { ref, moves } = computeMoves(items, hist, MOVE_RANGES[currentMove]);
+  if (!moves) { el.innerHTML = `<p class="muted small">Pas encore d'historique comparable : la méthode de prix a changé le ${frDate(PRICE_BASIS_DATE)}. Les variations apparaîtront dès demain.</p>`; return; }
+  const row = moveRow;
   const up = moves.filter((m) => m.delta > 0).sort((a, b) => b.delta - a.delta).slice(0, 5);
   const down = moves.filter((m) => m.delta < 0).sort((a, b) => a.delta - b.delta).slice(0, 5);
   const net = moves.reduce((s, m) => s + m.delta, 0);
-  const row = (m) => `<li><a href="#/item/${m.i.id}"><span>${flag(m.i.language)} ${esc(m.i.name)}${m.i.quantity > 1 ? ` <span class="muted">×${m.i.quantity}</span>` : ''}<br><span class="sub">${esc(describe(m.i))}</span></span>
-    <span class="price ${m.delta > 0 ? 'up' : 'down'}">${m.delta > 0 ? '+' : ''}${eur(m.delta)}<br><span class="sub">${m.pct > 0 ? '+' : ''}${m.pct.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</span></span></a></li>`;
   el.innerHTML = moves.length ? `
     <p class="small">Depuis le ${frDate(ref)} : <strong class="${net >= 0 ? 'up' : 'down'}">${net >= 0 ? '+' : ''}${eur(net)}</strong> sur ${moves.length} élément${moves.length > 1 ? 's' : ''} dont la valeur a changé.</p>
     ${up.length ? `<h3>Hausses</h3><ul class="list moves">${up.map(row).join('')}</ul>` : ''}
     ${down.length ? `<h3>Baisses</h3><ul class="list moves">${down.map(row).join('')}</ul>` : ''}`
     : `<p class="muted small">Aucune variation depuis le ${frDate(ref)}.</p>`;
+}
+
+// Alertes : variation d'au moins 15 % en 7 jours (et d'au moins 1 € l'unité, pour ignorer les petits prix)
+const ALERT_PCT = 15, ALERT_MIN_EUR = 1, ALERT_DAYS = 7;
+async function showAlerts(items) {
+  const el = document.getElementById('alerts');
+  if (!el) return;
+  let hist;
+  try { hist = await loadHistory(); } catch { return; }
+  const { moves } = computeMoves(items, hist, ALERT_DAYS);
+  const hits = (moves ?? []).filter((m) => Math.abs(m.pct) >= ALERT_PCT && Math.abs(m.unit) >= ALERT_MIN_EUR).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+  if (!hits.length || !document.body.contains(el)) return;
+  el.innerHTML = `<details class="card alert"><summary><strong>⚠ ${hits.length} variation${hits.length > 1 ? 's' : ''} de plus de ${ALERT_PCT} % en ${ALERT_DAYS} jours</strong></summary>
+    <ul class="list moves">${hits.map(moveRow).join('')}</ul></details>`;
+}
+
+// À compléter : ce qui manque à chaque élément de la collection
+const MISSING = {
+  valeur: 'Sans valeur',
+  lien: 'Non relié',
+  achat: 'Sans prix d\'achat',
+  image: 'Sans image',
+};
+function missingOf(i) {
+  const m = [];
+  const linked = (i.category === 'scelle' && i.cardmarket_id) || (i.category === 'carte' && i.tcgdex_id) || (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && i.tcgplayer_id);
+  if (!i.current) m.push(['valeur', linked ? 'prix au prochain relevé' : 'sans valeur']);
+  if (i.category === 'scelle' && !i.cardmarket_id) m.push(['lien', 'non relié à Cardmarket']);
+  if (i.category === 'carte' && !i.tcgdex_id) m.push(['lien', 'non reliée à TCGdex']);
+  if (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && !i.tcgplayer_id) m.push(['lien', 'PSA sans fiche TCGplayer']);
+  if (i.purchase_price == null) m.push(['achat', 'sans prix d\'achat']);
+  if (!i.image_url && !i.photo_path) m.push(['image', 'sans image']);
+  return m;
+}
+let todoFilter = '';
+function showTodo(items) {
+  const el = document.getElementById('todo');
+  if (!el) return;
+  const all = items.map((i) => ({ i, m: missingOf(i) })).filter((x) => x.m.length);
+  if (!all.length) { el.innerHTML = ''; return; }
+  const counts = Object.fromEntries(Object.keys(MISSING).map((k) => [k, all.filter((x) => x.m.some(([c]) => c === k)).length]));
+  const open = el.querySelector('details')?.open;
+  const list = all.filter((x) => !todoFilter || x.m.some(([c]) => c === todoFilter));
+  const notes = new Map(list.map((x) => [x.i.id, x.m.map(([, t]) => t).join(' · ')]));
+  el.innerHTML = `<details class="card reminder"${open ? ' open' : ''}>
+    <summary><strong>${all.length} élément${all.length > 1 ? 's' : ''} à compléter</strong> <span class="muted small">: valeur, lien, prix d'achat ou image manquants</span></summary>
+    <div class="seg sub" id="todofilter">${[['', 'Tout', all.length], ...Object.entries(MISSING).filter(([k]) => counts[k]).map(([k, l]) => [k, l, counts[k]])].map(([k, l, n]) => `<button data-f="${k}" aria-pressed="${todoFilter === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>
+    ${itemList(list.map((x) => x.i), (i) => notes.get(i.id))}
+  </details>`;
+  el.querySelector('#todofilter').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    todoFilter = b.dataset.f;
+    showTodo(items);
+    hydrateThumbs();
+  });
 }
 
 // Rappel : valeur manuelle de plus de 3 mois, ou aucune valeur
@@ -876,7 +949,7 @@ async function viewAdd() {
   show('carte');
 }
 
-function showCardSearch(body, category) {
+function showCardSearch(body, category, base = null, onPick = null) {
   body.innerHTML = `
     <div class="stack">
       <div>
@@ -884,7 +957,7 @@ function showCardSearch(body, category) {
         <input id="cq" type="search" placeholder="ex. Pikachu 173 ou Dracaufeu" autocomplete="off">
       </div>
       <div id="cres"></div>
-      <button class="link" id="manual">La carte est introuvable : saisie libre</button>
+      <button class="link" id="manual">${base ? 'Revenir au formulaire sans changer' : onPick ? 'Annuler' : 'La carte est introuvable : saisie libre'}</button>
     </div>`;
   const input = document.getElementById('cq');
   const res = document.getElementById('cres');
@@ -914,9 +987,10 @@ function showCardSearch(body, category) {
     if (!btn) return;
     res.innerHTML = '<p class="muted small">Chargement de la fiche…</p>';
     const card = await fetchCard(btn.dataset.id);
-    showItemForm(body, { category }, card);
+    if (onPick) return onPick(card);
+    showItemForm(body, base ? { ...base } : { category }, card);
   });
-  document.getElementById('manual').addEventListener('click', () => showItemForm(body, { category }));
+  document.getElementById('manual').addEventListener('click', () => (onPick ? onPick(null) : showItemForm(body, base ? { ...base } : { category })));
   input.focus();
 }
 
@@ -936,7 +1010,7 @@ async function showItemForm(body, item, card = null) {
     name: card?.name ?? item.name ?? '',
     set_name: card?.set?.name ?? item.set_name ?? '',
     card_number: card ? `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}` : item.card_number ?? '',
-    variant: item.variant ?? (variantList.includes('normal') ? 'normal' : variantList[0]),
+    variant: item.variant && variantList.includes(item.variant) ? item.variant : variantList.includes('normal') ? 'normal' : variantList[0],
     image_url: card?.image ?? item.image_url ?? null,
   };
   const autoPriced = cat === 'carte' && tcgId;
@@ -947,6 +1021,8 @@ async function showItemForm(body, item, card = null) {
       ${imgSrc ? `<img class="big" referrerpolicy="no-referrer" onerror="this.remove()" alt="${esc(defaults.name)}" src="${esc(imgSrc)}">`
         : card ? '<div class="bignoimg">Pas d\'image officielle</div>' : ''}
       ${card ? `<div class="notice">Vérifie que c'est bien ta carte : <strong>${esc(card.name)}</strong>, ${esc(card.set?.name)} ${esc(defaults.card_number)}${card.rarity ? ` · ${esc(card.rarity)}` : ''}.</div>` : ''}
+      ${editing && cat !== 'scelle' ? `<div class="card small">${tcgId ? `Carte TCGdex : <strong>${esc(tcgId)}</strong>` : '<span class="muted">Pas reliée à une carte TCGdex : pas d\'image ni de prix Cardmarket automatiques.</span>'}
+        <br><button type="button" class="link" id="relink">${tcgId ? 'Changer de carte' : 'Relier à une carte TCGdex'}</button></div>` : ''}
       <div><label for="f-name">Nom</label><input id="f-name" name="name" required value="${esc(defaults.name)}"></div>
       ${cat === 'scelle' ? `
         <div class="card stack" id="cmbox">
@@ -1013,6 +1089,7 @@ async function showItemForm(body, item, card = null) {
     update();
   }
   document.getElementById('cancel')?.addEventListener('click', () => (location.hash = `#/item/${item.id}`));
+  document.getElementById('relink')?.addEventListener('click', () => showCardSearch(body, cat, item));
 
   // Scellé : liaison à un produit du catalogue Cardmarket
   let cmId = item.cardmarket_id ?? null;
@@ -1040,6 +1117,7 @@ async function showItemForm(body, item, card = null) {
       document.getElementById('unlink').addEventListener('click', () => { cmId = null; showLinked(); });
     };
     showLinked();
+    if (linkIntent) { linkIntent = false; const sq = document.getElementById('sq'); sq.scrollIntoView({ block: 'center' }); sq.focus(); }
     let timer;
     document.getElementById('sq').addEventListener('input', (e) => {
       clearTimeout(timer);
@@ -1197,6 +1275,8 @@ async function viewItem(id) {
     </div>
     ${isSold(i) ? `<div class="notice">Vendu le ${frDate(i.sold_date)} : ${i.quantity} × ${eur(i.sold_price)}${i.sold_fees ? `, frais de vente ${eur(i.sold_fees)}` : ''}, soit ${eur(proceedsOf(i))} net. Cet objet ne compte plus dans la valeur de ta collection. <button class="link" id="unsell">Annuler la vente</button></div>` : ''}
     ${staleNote(i) && cur && !isSold(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
+    ${!isSold(i) && i.category === 'scelle' && !i.cardmarket_id ? `<div class="notice">Pas relié à un produit Cardmarket : pas de prix automatique. <button class="link" id="link">Relier à Cardmarket</button></div>` : ''}
+    ${!isSold(i) && i.category !== 'scelle' && !i.tcgdex_id ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
     <div id="cmstats"></div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
@@ -1226,6 +1306,26 @@ async function viewItem(id) {
       ${i.notes ? `<dt>Notes</dt><dd>${esc(i.notes)}</dd>` : ''}
     </dl>
     ${photo ? `<h2>Ma photo</h2><img class="big" onerror="this.remove()" alt="Photo personnelle" src="${esc(photo)}">` : ''}
+    ${isSold(i) || i.quantity < 2 ? '' : `<details class="card" style="margin-top:20px" id="splitbox">
+      <summary><strong>Scinder la ligne</strong></summary>
+      <form id="split" class="stack" style="margin-top:10px">
+        <p class="small muted" style="margin:0">Déplace une partie des ${i.quantity} exemplaires sur une nouvelle ligne (autre prix d'achat, autre modèle…). L'historique des prix est copié.</p>
+        <div class="row2">
+          <div><label for="sp-q">Exemplaires à déplacer</label><input id="sp-q" name="q" type="number" min="1" max="${i.quantity - 1}" value="1" required></div>
+          <div><label for="sp-name">Nom de la nouvelle ligne</label><input id="sp-name" name="name" value="${esc(i.name)}" required></div>
+        </div>
+        <div class="row2">
+          <div><label for="sp-pp">Prix d'achat unitaire (nouvelle ligne)</label><input id="sp-pp" name="pp" inputmode="decimal" value="${i.purchase_price != null ? esc(String(i.purchase_price).replace('.', ',')) : ''}"></div>
+          <div><label for="sp-pd">Date d'achat (nouvelle ligne)</label><input id="sp-pd" name="pd" type="date" value="${i.purchase_date ?? ''}"></div>
+        </div>
+        <div class="row2">
+          <div><label for="sp-rest">Prix d'achat unitaire (ligne d'origine)</label><input id="sp-rest" name="rest" inputmode="decimal" value="${i.purchase_price != null ? esc(String(i.purchase_price).replace('.', ',')) : ''}"></div>
+          <div><label for="sp-fees">Frais d'achat (nouvelle ligne)</label><input id="sp-fees" name="fees" inputmode="decimal" placeholder="${i.purchase_fees != null ? 'au prorata' : '—'}"></div>
+        </div>
+        <div><label for="sp-notes">Notes (nouvelle ligne)</label><textarea id="sp-notes" name="notes" rows="2">${esc(i.notes ?? '')}</textarea></div>
+        <button class="primary" type="submit">Scinder</button>
+      </form>
+    </details>`}
     ${isSold(i) ? '' : `<details class="card" style="margin-top:20px" id="sellbox">
       <summary><strong>Marquer comme vendu</strong></summary>
       <form id="sell" class="stack" style="margin-top:10px">
@@ -1290,6 +1390,22 @@ async function viewItem(id) {
     invalidate();
     viewItem(id);
   });
+  document.getElementById('link')?.addEventListener('click', () => { linkIntent = true; location.hash = `#/modifier/${id}`; });
+  document.getElementById('split')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      const newId = await splitItem(i, new FormData(e.target));
+      invalidate();
+      historyCache = null;
+      toast('Ligne scindée : voici la nouvelle');
+      location.hash = `#/item/${newId}`;
+    } catch (err) {
+      toast('Erreur : ' + (err.message ?? err), 5000);
+      btn.disabled = false;
+    }
+  });
   document.getElementById('edit').addEventListener('click', () => (location.hash = `#/modifier/${id}`));
   document.getElementById('delete').addEventListener('click', async () => {
     if (!confirm(`Supprimer « ${i.name} » et tout son historique ?`)) return;
@@ -1304,6 +1420,36 @@ async function viewItem(id) {
 
 // Vente totale : la ligne est marquée vendue. Vente partielle : une copie vendue (avec son historique
 // de prix) prend la quantité vendue et sa part des frais d'achat ; la ligne d'origine garde le reste.
+// Scinder : une nouvelle ligne prend une partie des exemplaires (avec l'historique des prix), la ligne d'origine garde le reste.
+async function splitItem(i, f) {
+  const q = parseInt(f.get('q'));
+  if (!(q >= 1 && q < i.quantity)) throw new Error(`exemplaires à déplacer : entre 1 et ${i.quantity - 1}`);
+  const name = f.get('name').trim();
+  if (!name) throw new Error('nom de la nouvelle ligne manquant');
+  const pp = num(f.get('pp')), rest = num(f.get('rest')), feesIn = num(f.get('fees'));
+  for (const [v, l] of [[pp, 'prix d\'achat (nouvelle ligne)'], [rest, 'prix d\'achat (ligne d\'origine)'], [feesIn, 'frais']]) if (v != null && !(v >= 0)) throw new Error(`${l} : un montant positif`);
+  const total = i.purchase_fees != null ? Number(i.purchase_fees) : null;
+  const fees = feesIn != null ? round2(feesIn) : total != null ? round2((total * q) / i.quantity) : null;
+  if (total != null && fees > total) throw new Error(`frais : au plus ${eur(total)}, les frais de la ligne d'origine`);
+  const { id, created_at, updated_at, user_id, current, ...copyFrom } = i;
+  const copy = { ...copyFrom, id: crypto.randomUUID(), name, quantity: q, purchase_price: pp != null ? round2(pp) : null,
+    purchase_date: f.get('pd') || null, notes: f.get('notes')?.trim() || null };
+  if ('purchase_fees' in i || fees != null) copy.purchase_fees = fees;
+  const { error } = await sb.from('items').insert(copy);
+  if (error) throw error;
+  const { data: hist, error: e2 } = await sb.from('price_history').select('date,value,low,avg30,source,sales').eq('item_id', i.id);
+  if (e2) throw e2;
+  if (hist.length) {
+    const { error: e3 } = await sb.from('price_history').insert(hist.map((h) => ({ ...h, item_id: copy.id })));
+    if (e3) throw e3;
+  }
+  const upd = { quantity: i.quantity - q, purchase_price: rest != null ? round2(rest) : null };
+  if (total != null) upd.purchase_fees = round2(Math.max(0, total - (fees ?? 0)));
+  const { error: e4 } = await sb.from('items').update(upd).eq('id', i.id);
+  if (e4) throw e4;
+  return copy.id;
+}
+
 async function sellItem(i, f) {
   const q = parseInt(f.get('q')), price = num(f.get('price')), fees = num(f.get('fees'));
   if (!(q >= 1 && q <= i.quantity)) throw new Error(`quantité entre 1 et ${i.quantity}`);
@@ -1330,12 +1476,185 @@ async function sellItem(i, f) {
   if (e4) throw e4;
 }
 
+let linkIntent = false;
 async function viewEdit(id) {
   const items = await loadItems();
   const i = items.find((x) => x.id === id);
   if (!i) { app.innerHTML = '<p>Élément introuvable.</p>'; return; }
   app.innerHTML = `<h2>Modifier</h2><div id="editbody"></div>`;
-  await showItemForm(document.getElementById('editbody'), i);
+  const body = document.getElementById('editbody');
+  if (linkIntent && i.category !== 'scelle') { linkIntent = false; return showCardSearch(body, i.category, i); }
+  await showItemForm(body, i);
+}
+
+// ---------------------------------------------------------------------------
+// Liste de souhaits : cartes et produits voulus, avec prix cible
+// ---------------------------------------------------------------------------
+const wishPrices = new Map();
+async function wishPrice(w) {
+  const key = `${w.kind}|${w.tcgdex_id ?? w.cardmarket_id}|${w.variant ?? ''}`;
+  if (!wishPrices.has(key)) {
+    wishPrices.set(key, (async () => {
+      if (w.kind === 'scelle') return w.cardmarket_id ? (await getSealedCatalog()).byId.get(w.cardmarket_id)?.price ?? null : null;
+      if (!w.tcgdex_id) return null;
+      const card = await fetchCard(w.tcgdex_id).catch(() => null);
+      return pickPrice(card?.pricing?.cardmarket, w.variant)?.value ?? null;
+    })().catch(() => null));
+  }
+  return wishPrices.get(key);
+}
+const WISH_TABLE_MISSING = /wishlist|relation|schema cache|does not exist/i;
+async function loadWishes() {
+  const { data, error } = await sb.from('wishlist').select('*').order('created_at', { ascending: false });
+  if (error) throw error;
+  return data;
+}
+async function showWishSummary() {
+  const el = document.getElementById('wishcard');
+  if (!el) return;
+  let wishes;
+  try { wishes = await loadWishes(); } catch (e) {
+    el.innerHTML = WISH_TABLE_MISSING.test(e.message ?? '') ? 'Liste de souhaits › <span class="muted">(lance le bloc 9 du schéma pour l\'activer)</span>' : 'Liste de souhaits ›';
+    return;
+  }
+  if (!wishes.length) { el.innerHTML = 'Liste de souhaits › <span class="muted">vide</span>'; return; }
+  el.innerHTML = `Liste de souhaits : ${wishes.length} › <span class="muted">calcul des prix…</span>`;
+  const prices = await Promise.all(wishes.map(wishPrice));
+  const hit = wishes.filter((w, n) => w.target_price != null && prices[n] != null && prices[n] <= Number(w.target_price)).length;
+  if (document.body.contains(el)) el.innerHTML = `Liste de souhaits : ${wishes.length} ›${hit ? ` <strong class="up">${hit} au prix cible ou en dessous</strong>` : ' <span class="muted">aucune sous ta cible</span>'}`;
+}
+
+async function viewWishlist() {
+  app.innerHTML = `<h2>Liste de souhaits</h2><div id="wishes"><p class="muted small">Chargement…</p></div>
+    <h2>Ajouter un souhait</h2>
+    <div class="seg" id="wcat"><button data-k="carte" aria-pressed="true">Carte</button><button data-k="scelle" aria-pressed="false">Scellé</button></div>
+    <div id="wadd"></div>`;
+  let wishes;
+  try { wishes = await loadWishes(); } catch (e) {
+    document.getElementById('wishes').innerHTML = `<div class="notice">${WISH_TABLE_MISSING.test(e.message ?? '')
+      ? 'La liste de souhaits a besoin du bloc 9 de supabase/schema.sql : lance-le une fois dans Supabase (SQL Editor), puis recharge.'
+      : `Erreur : ${esc(e.message ?? e)}`}</div>`;
+    document.getElementById('wadd').innerHTML = '';
+    document.getElementById('wcat').remove();
+    return;
+  }
+  const list = document.getElementById('wishes');
+  const render = async () => {
+    if (!wishes.length) { list.innerHTML = '<p class="muted">Aucun souhait pour l\'instant.</p>'; return; }
+    const prices = await Promise.all(wishes.map(wishPrice));
+    const rows = wishes.map((w, n) => ({ w, price: prices[n], hit: w.target_price != null && prices[n] != null && prices[n] <= Number(w.target_price) }))
+      .sort((a, b) => b.hit - a.hit);
+    list.innerHTML = `<ul class="list">${rows.map(({ w, price, hit }) => `<li class="wish${hit ? ' hit' : ''}"><div class="wrow">
+      ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<div class="thumb">${w.kind === 'scelle' ? 'Scellé' : 'Carte'}</div>`}
+      <span><span class="name">${flag(w.language)} ${esc(w.name)}</span><br><span class="sub">${esc([w.set_name, w.card_number, w.variant && w.variant !== 'normal' ? VARIANTS[w.variant] ?? w.variant : null].filter(Boolean).join(' · '))}</span>
+        <br><span class="sub">Cible : ${w.target_price != null ? eur(w.target_price) : '—'}${hit ? ' · <strong class="up">au prix cible</strong>' : ''}${w.notes ? ` · ${esc(w.notes)}` : ''}</span>
+        <br><button class="link" data-target="${w.id}">Changer la cible</button> · <button class="link" data-remove="${w.id}">Retirer</button></span>
+      <span class="price">${eur(price)}<br><span class="sub">Cardmarket</span></span></div></li>`).join('')}</ul>
+      <p class="muted small">Prix Cardmarket du jour, toutes langues confondues : moyenne des ventes 30 jours pour les cartes, prix moyen de vente pour le scellé.</p>`;
+  };
+  await render();
+  list.addEventListener('click', async (e) => {
+    const t = e.target.closest('[data-target]'), r = e.target.closest('[data-remove]');
+    if (t) {
+      const w = wishes.find((x) => String(x.id) === t.dataset.target);
+      const v = prompt('Prix cible (€), vide pour aucun :', w.target_price != null ? String(w.target_price).replace('.', ',') : '');
+      if (v === null) return;
+      const target = num(v.trim());
+      if (target != null && !(target >= 0)) return toast('Prix cible invalide');
+      const { error } = await sb.from('wishlist').update({ target_price: target != null ? round2(target) : null }).eq('id', w.id);
+      if (error) return toast('Erreur : ' + error.message);
+      w.target_price = target != null ? round2(target) : null;
+      render();
+    } else if (r) {
+      const w = wishes.find((x) => String(x.id) === r.dataset.remove);
+      if (!confirm(`Retirer « ${w.name} » de ta liste de souhaits ?`)) return;
+      const { error } = await sb.from('wishlist').delete().eq('id', w.id);
+      if (error) return toast('Erreur : ' + error.message);
+      wishes = wishes.filter((x) => x !== w);
+      render();
+    }
+  });
+
+  const add = document.getElementById('wadd');
+  const save = async (row) => {
+    const { data, error } = await sb.from('wishlist').insert(row).select('*').single();
+    if (error) return toast('Erreur : ' + error.message);
+    wishes.unshift(data);
+    toast('Ajouté à ta liste de souhaits');
+    render();
+    show(row.kind);
+  };
+  // Prix cible, langue, notes : communs aux cartes et au scellé
+  const details = (title, priceNow, extra = '') => `<form id="wform" class="card stack">
+      <div><strong>${title}</strong>${priceNow != null ? `<br><span class="muted small">Prix Cardmarket actuel : ${eur(priceNow)}</span>` : ''}</div>
+      ${extra}
+      <div class="row2">
+        <div><label for="w-target">Prix cible (€)</label><input id="w-target" name="target" inputmode="decimal" placeholder="facultatif"></div>
+        <div><label for="w-lang">Langue</label><select id="w-lang" name="language">${options(LANGUAGES, 'FR', LANG_LABELS)}</select></div>
+      </div>
+      <div><label for="w-notes">Notes</label><input id="w-notes" name="notes"></div>
+      <button class="primary" type="submit">Ajouter à ma liste</button>
+      <button class="secondary" type="button" id="wcancel">Annuler</button>
+    </form>`;
+  const common = (f) => {
+    const target = num(f.get('target'));
+    if (target != null && !(target >= 0)) throw new Error('prix cible invalide');
+    return { target_price: target != null ? round2(target) : null, language: f.get('language'), notes: f.get('notes')?.trim() || null };
+  };
+  const show = (kind) => {
+    if (kind === 'carte') {
+      showCardSearch(add, 'carte', null, (card) => {
+        if (!card) return show('carte');
+        const variants = Object.entries(card.variants ?? {}).filter(([, ok]) => ok).map(([k]) => k);
+        const vlist = variants.length ? variants : ['normal'];
+        add.innerHTML = details(`${esc(card.name)} · ${esc(card.set?.name ?? '')} ${esc(card.localId)}`, pickPrice(card.pricing?.cardmarket, vlist[0])?.value ?? null,
+          `<div><label for="w-var">Variante</label><select id="w-var" name="variant">${options(vlist, vlist.includes('normal') ? 'normal' : vlist[0], VARIANTS)}</select></div>`);
+        document.getElementById('wcancel').addEventListener('click', () => show('carte'));
+        document.getElementById('wform').addEventListener('submit', (e) => {
+          e.preventDefault();
+          const f = new FormData(e.target);
+          try {
+            save({ kind: 'carte', name: card.name, tcgdex_id: card.id, variant: f.get('variant') || null, set_name: card.set?.name ?? null,
+              card_number: `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}`, image_url: card.image ?? null, ...common(f) });
+          } catch (err) { toast('Erreur : ' + err.message); }
+        });
+      });
+    } else {
+      add.innerHTML = `<div class="stack"><div><label for="wsq">Produit Cardmarket</label><input id="wsq" type="search" autocomplete="off" placeholder="ex. ETB Évolution Céleste, UPC Dracaufeu"></div><div id="wsres"></div></div>`;
+      let timer;
+      const res = document.getElementById('wsres');
+      document.getElementById('wsq').addEventListener('input', (e) => {
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const found = await searchSealed(e.target.value);
+          res.innerHTML = found.length ? `<ul class="list">${found.map((p) => `<li><a href="#" data-cm="${p.id}" style="grid-template-columns:1fr auto">
+              <span><span class="name">${esc(p.fr)}</span><br><span class="sub">${esc(p.type)}${p.fr !== p.en ? ` · ${esc(p.en)}` : ''}</span></span>
+              <span class="price">${eur(p.price)}</span></a></li>`).join('')}</ul>`
+            : e.target.value.trim().length > 1 ? '<p class="muted small">Aucun produit trouvé.</p>' : '';
+        }, 250);
+      });
+      res.addEventListener('click', async (e) => {
+        const a = e.target.closest('[data-cm]');
+        if (!a) return;
+        e.preventDefault();
+        const p = (await getSealedCatalog()).byId.get(Number(a.dataset.cm));
+        add.innerHTML = details(esc(p.fr), p.price ?? null);
+        document.getElementById('wcancel').addEventListener('click', () => show('scelle'));
+        document.getElementById('wform').addEventListener('submit', (ev) => {
+          ev.preventDefault();
+          try {
+            save({ kind: 'scelle', name: p.fr, cardmarket_id: p.id, set_name: p.set || null, ...common(new FormData(ev.target)) });
+          } catch (err) { toast('Erreur : ' + err.message); }
+        });
+      });
+    }
+  };
+  document.getElementById('wcat').addEventListener('click', (e) => {
+    if (e.target.tagName !== 'BUTTON') return;
+    document.querySelectorAll('#wcat button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
+    show(e.target.dataset.k);
+  });
+  show('carte');
 }
 
 // ---------------------------------------------------------------------------
