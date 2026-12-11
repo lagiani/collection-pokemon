@@ -41,7 +41,9 @@ async function selectAll(table, order) {
 }
 
 const [items, history] = await Promise.all([selectAll('items', 'created_at'), selectAll('price_history', 'id')]);
-const json = JSON.stringify({ exported_at: new Date().toISOString(), items, history });
+// Liste de souhaits : facultative (bloc 9 du schéma), ignorée si la table n'existe pas encore
+const wishlist = await selectAll('wishlist', 'created_at').catch(() => null);
+const json = JSON.stringify({ exported_at: new Date().toISOString(), items, history, ...(wishlist ? { wishlist } : {}) });
 
 const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12);
 const key = crypto.pbkdf2Sync(PASSWORD, salt, 600000, 32, 'sha256');

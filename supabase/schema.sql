@@ -66,3 +66,25 @@ alter table public.items add column if not exists sold_date date;
 alter table public.items add column if not exists sold_price numeric(10,2) check (sold_price >= 0);
 alter table public.items add column if not exists sold_fees numeric(10,2) check (sold_fees >= 0);
 create or replace function public.collection_history(p_from date, p_step integer default 1) returns table (d date, total numeric) language sql stable security invoker as $$ select g::date as d, coalesce(sum(i.quantity * case when p.source <> 'manuel' and i.price_adjust is not null then p.value * (1 + i.price_adjust / 100) else p.value end), 0) as total from generate_series(p_from::timestamp, current_date::timestamp, make_interval(days => p_step)) g cross join public.items i cross join lateral (select ph.value, ph.source from public.price_history ph where ph.item_id = i.id and ph.date <= g::date order by ph.date desc, (ph.source = 'manuel') desc limit 1) p where i.sold_date is null or i.sold_date > g::date group by g order by g; $$;
+
+-- 9. Liste de souhaits : cartes et produits scellés voulus, avec prix cible.
+create table if not exists public.wishlist (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  kind text not null check (kind in ('carte', 'scelle')),
+  name text not null,
+  tcgdex_id text,
+  variant text,
+  cardmarket_id integer,
+  set_name text,
+  card_number text,
+  language text,
+  target_price numeric(10,2) check (target_price >= 0),
+  notes text,
+  image_url text,
+  created_at timestamptz not null default now()
+);
+alter table public.wishlist enable row level security;
+drop policy if exists "wishlist_proprietaire" on public.wishlist;
+create policy "wishlist_proprietaire" on public.wishlist for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+grant select, insert, update, delete on public.wishlist to authenticated, service_role;
