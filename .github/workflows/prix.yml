@@ -55,6 +55,16 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           PPT_API_KEY: ${{ secrets.PPT_API_KEY }}
 
+      # Notification sur le téléphone (application ntfy, secret NTFY_TOPIC) : nouvelles alertes
+      # de variation et souhaits au prix cible. Sans le secret, l'étape ne fait rien.
+      - name: Notifier
+        continue-on-error: true
+        run: node scripts/notify.js
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+
       # Sauvegarde chiffrée de la collection (secret BACKUP_PASSWORD), gardée 90 jours
       # dans les « artifacts » du relevé. Sans le secret, l'étape ne fait rien.
       - name: Sauvegarder la collection

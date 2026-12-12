@@ -210,3 +210,4 @@ h3 { font-size: 1rem; margin: 18px 0 8px; }
 }
 .list li.wish.hit .wrow { background: color-mix(in srgb, var(--up, #1a7f37) 8%, transparent); }
 .alert { border-left: 4px solid var(--down); }
+.offline { background: var(--line); color: var(--ink-2); font-size: .85rem; text-align: center; padding: 6px 12px; }

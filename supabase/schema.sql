@@ -88,3 +88,6 @@ alter table public.wishlist enable row level security;
 drop policy if exists "wishlist_proprietaire" on public.wishlist;
 create policy "wishlist_proprietaire" on public.wishlist for all using (user_id = auth.uid()) with check (user_id = auth.uid());
 grant select, insert, update, delete on public.wishlist to authenticated, service_role;
+
+-- 10. Notifications : un souhait déjà signalé à son prix cible n'est pas renotifié chaque jour.
+alter table public.wishlist add column if not exists notified boolean not null default false;
