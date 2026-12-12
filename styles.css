@@ -217,3 +217,8 @@ details.seller summary::-webkit-details-marker { display: none; }
 details.seller .price { text-align: right; font-weight: 600; white-space: nowrap; }
 details.seller .sub { font-size: .8rem; color: var(--ink-2); font-weight: 400; }
 details.seller .list { margin-top: 8px; }
+.tiles.mini { gap: 6px; margin: 6px 0 14px; }
+.tiles.mini .tile { padding: 7px 6px 7px 8px; border-radius: 10px; min-width: 0; }
+.tiles.mini .label { font-size: .7rem; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tiles.mini .val { font-size: .95rem; white-space: nowrap; }
+.tiles.mini .sub { font-size: .7rem; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
