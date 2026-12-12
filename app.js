@@ -10,12 +10,15 @@ import { sellerShares, UNKNOWN } from './vendeurs.js';
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const eur = (n) => (n == null || isNaN(n) ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }));
+// Montant arrondi à l'euro, pour les petites tuiles
+const eur0 = (n) => (n == null || isNaN(n) ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }));
+const signed0 = (n) => `${n >= 0 ? '+' : '−'}${eur0(Math.abs(n))}`;
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 22;
+const APP_VERSION = 23;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -277,12 +280,13 @@ const routes = {
   donnees: viewData,
   souhaits: viewWishlist,
   vendeurs: viewSellers,
+  acompleter: viewTodo,
 };
 
 async function route() {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs'].includes(name) ? '' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter'].includes(name) ? '' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
@@ -387,14 +391,26 @@ async function viewDashboard() {
       <div class="tiles">
         ${Object.entries(CATEGORIES).map(([k, l]) => `<a class="tile" href="#/catalogue/${k}"><div class="label">${l} ›</div><div class="val">${eur(byCat[k])}</div></a>`).join('')}
       </div>
-      ${cost > 0 ? `<div class="card small">Sur les éléments dont tu as saisi le prix d'achat : payé ${eur(cost)}, valeur ${eur(costCovered)},
-        <strong class="${gain >= 0 ? 'up' : 'down'}">${gain >= 0 ? '+' : ''}${eur(gain)}</strong> <span class="muted">(latente, frais d'achat inclus)</span></div>` : ''}
-      ${sold.length ? `<a class="card small" style="display:block;color:inherit;text-decoration:none" href="#/catalogue/vendus">Ventes : ${soldUnits} objet${soldUnits > 1 ? 's' : ''} vendu${soldUnits > 1 ? 's' : ''} pour ${eur(sold.reduce((s, i) => s + proceedsOf(i), 0))} net${soldCosted.length ? `, plus-value réalisée <strong class="${realized >= 0 ? 'up' : 'down'}">${realized >= 0 ? '+' : ''}${eur(realized)}</strong>` : ''}${soldCosted.length < sold.length ? ` <span class="muted">(${sold.length - soldCosted.length} sans prix d'achat, hors calcul)</span>` : ''}</a>` : ''}
     </section>
+    <div class="tiles mini" style="grid-template-columns:repeat(${sold.length ? 4 : 3}, 1fr)">
+      <a class="tile" href="#/vendeurs" title="Plus-value latente sur les éléments dont tu as saisi le prix d'achat, frais inclus ; détail par vendeur">
+        <div class="label">Plus-value ›</div>
+        <div class="val ${cost > 0 ? (gain >= 0 ? 'up' : 'down') : ''}">${cost > 0 ? signed0(gain) : '—'}</div>
+        <div class="sub">${cost > 0 ? `payé ${eur0(cost)}` : 'aucun prix d\'achat'}</div></a>
+      ${sold.length ? `<a class="tile" href="#/catalogue/vendus" title="Ventes : montant net ; plus-value réalisée sur celles dont tu as saisi le prix d'achat">
+        <div class="label">Ventes ›</div>
+        <div class="val ${soldCosted.length ? (realized >= 0 ? 'up' : 'down') : ''}">${soldCosted.length ? signed0(realized) : eur0(sold.reduce((t, i) => t + proceedsOf(i), 0))}</div>
+        <div class="sub">${soldUnits} vendu${soldUnits > 1 ? 's' : ''}</div></a>` : ''}
+      <a class="tile" href="#/souhaits" id="wishtile">
+        <div class="label">Souhaits ›</div>
+        <div class="val">…</div>
+        <div class="sub">&nbsp;</div></a>
+      <a class="tile" href="#/acompleter">
+        <div class="label">À compléter ›</div>
+        <div class="val">${todoCount(items)}</div>
+        <div class="sub">élément${todoCount(items) > 1 ? 's' : ''}</div></a>
+    </div>
     <div id="alerts"></div>
-    <a class="card small" id="wishcard" style="display:block;color:inherit;text-decoration:none" href="#/souhaits">Liste de souhaits ›</a>
-    <a class="card small" style="display:block;color:inherit;text-decoration:none" href="#/vendeurs">Bilan par vendeur ›</a>
-    <div id="todo"></div>
     ${stale.length ? `<details class="card reminder">
       <summary><strong>${stale.length} valeur${stale.length > 1 ? 's' : ''} à mettre à jour</strong>
         <span class="muted small">: saisie${stale.length > 1 ? 's' : ''} à la main il y a plus de 3 mois</span></summary>
@@ -412,7 +428,6 @@ async function viewDashboard() {
     <h2>Les plus précieux</h2>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
     <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
-  showTodo(items);
   hydrateThumbs();
   showAlerts(items);
   showWishSummary();
@@ -514,20 +529,24 @@ function missingOf(i) {
   return m;
 }
 let todoFilter = '';
+const todoCount = (items) => items.filter((i) => missingOf(i).length).length;
+async function viewTodo() {
+  const items = (await loadItems()).filter((i) => !isSold(i));
+  app.innerHTML = `<h2>À compléter</h2><p class="muted small" style="margin-top:0">Ce qui manque à chaque élément : valeur, lien vers Cardmarket ou TCGdex, prix d'achat, image.</p><div id="todo"></div>`;
+  showTodo(items);
+  hydrateThumbs();
+}
 function showTodo(items) {
   const el = document.getElementById('todo');
   if (!el) return;
   const all = items.map((i) => ({ i, m: missingOf(i) })).filter((x) => x.m.length);
-  if (!all.length) { el.innerHTML = ''; return; }
+  if (!all.length) { el.innerHTML = '<p class="muted">Rien à compléter : tout est renseigné.</p>'; return; }
   const counts = Object.fromEntries(Object.keys(MISSING).map((k) => [k, all.filter((x) => x.m.some(([c]) => c === k)).length]));
-  const open = el.querySelector('details')?.open;
   const list = all.filter((x) => !todoFilter || x.m.some(([c]) => c === todoFilter));
   const notes = new Map(list.map((x) => [x.i.id, x.m.map(([, t]) => t).join(' · ')]));
-  el.innerHTML = `<details class="card reminder"${open ? ' open' : ''}>
-    <summary><strong>${all.length} élément${all.length > 1 ? 's' : ''} à compléter</strong> <span class="muted small">: valeur, lien, prix d'achat ou image manquants</span></summary>
+  el.innerHTML = `
     <div class="seg sub" id="todofilter">${[['', 'Tout', all.length], ...Object.entries(MISSING).filter(([k]) => counts[k]).map(([k, l]) => [k, l, counts[k]])].map(([k, l, n]) => `<button data-f="${k}" aria-pressed="${todoFilter === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>
-    ${itemList(list.map((x) => x.i), (i) => notes.get(i.id))}
-  </details>`;
+    ${itemList(list.map((x) => x.i), (i) => notes.get(i.id))}`;
   el.querySelector('#todofilter').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -1608,18 +1627,24 @@ async function loadWishes() {
   return data;
 }
 async function showWishSummary() {
-  const el = document.getElementById('wishcard');
+  const el = document.getElementById('wishtile');
   if (!el) return;
+  const set = (val, sub, cls = '') => {
+    if (!document.body.contains(el)) return;
+    el.querySelector('.val').className = `val ${cls}`;
+    el.querySelector('.val').innerHTML = val;
+    el.querySelector('.sub').innerHTML = sub;
+  };
   let wishes;
   try { wishes = await loadWishes(); } catch (e) {
-    el.innerHTML = WISH_TABLE_MISSING.test(e.message ?? '') ? 'Liste de souhaits › <span class="muted">(lance le bloc 9 du schéma pour l\'activer)</span>' : 'Liste de souhaits ›';
+    set('—', WISH_TABLE_MISSING.test(e.message ?? '') ? 'bloc 9 à lancer' : 'indisponible');
     return;
   }
-  if (!wishes.length) { el.innerHTML = 'Liste de souhaits › <span class="muted">vide</span>'; return; }
-  el.innerHTML = `Liste de souhaits : ${wishes.length} › <span class="muted">calcul des prix…</span>`;
+  if (!wishes.length) { set('0', 'liste vide'); return; }
+  set(String(wishes.length), 'calcul…');
   const prices = await Promise.all(wishes.map(wishPrice));
   const hit = wishes.filter((w, n) => w.target_price != null && prices[n] != null && prices[n] <= Number(w.target_price)).length;
-  if (document.body.contains(el)) el.innerHTML = `Liste de souhaits : ${wishes.length} ›${hit ? ` <strong class="up">${hit} au prix cible ou en dessous</strong>` : ' <span class="muted">aucune sous ta cible</span>'}`;
+  set(String(wishes.length), hit ? `<strong class="up">${hit} à ta cible</strong>` : 'aucune à ta cible');
 }
 
 async function viewWishlist() {
