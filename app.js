@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { TCGDEX, pickPrice, cardPriceStats, fetchCard, fetchSet, round2 } from './prix.js';
+import { TCGDEX, pickPrice, cardPriceStats, fetchCard, fetchSet, round2, PRICE_BASIS_DATE, ALERT, isAlert, movesAt } from './prix.js';
 import { lineChart, donutChart } from './chart.js';
 
 // ---------------------------------------------------------------------------
@@ -14,7 +14,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 20;
+const APP_VERSION = 21;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -92,14 +92,57 @@ async function selectAll(build) {
 let cache = null;
 async function loadItems(force = false) {
   if (cache && !force) return cache;
-  const [items, values] = await Promise.all([
-    selectAll(() => sb.from('items').select('*').order('created_at', { ascending: false })),
-    selectAll(() => sb.from('item_values').select('*')),
-  ]);
+  let items, values;
+  try {
+    [items, values] = await Promise.all([
+      selectAll(() => sb.from('items').select('*').order('created_at', { ascending: false })),
+      selectAll(() => sb.from('item_values').select('*')),
+    ]);
+  } catch (e) {
+    // Pas de réseau : dernière copie gardée sur le téléphone, en lecture seule
+    const snap = (isNetErr(e) || !navigator.onLine) && readSnapshot();
+    if (!snap) throw e;
+    setOffline(snap.saved_at);
+    cache = snap.items;
+    return cache;
+  }
   const byId = new Map(values.map((v) => [v.item_id, v]));
   cache = items.map((i) => ({ ...i, current: byId.get(i.id) ?? null }));
+  setOffline(null);
+  saveSnapshot(cache);
   return cache;
 }
+
+// Hors ligne : copie de la collection (éléments et valeurs actuelles) gardée sur le téléphone à chaque chargement,
+// pour consulter et chercher sans réseau. Effacée à la déconnexion.
+const SNAPSHOT_KEY = 'collection-hors-ligne';
+function saveSnapshot(items) {
+  try { localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ user: user?.id, saved_at: new Date().toISOString(), items })); } catch { /* stockage plein : tant pis */ }
+}
+function readSnapshot() {
+  try {
+    const snap = JSON.parse(localStorage.getItem(SNAPSHOT_KEY));
+    return snap && Array.isArray(snap.items) && (!user || snap.user === user.id) ? snap : null;
+  } catch { return null; }
+}
+let offlineSince = null;
+function setOffline(savedAt) {
+  offlineSince = savedAt;
+  const el = document.getElementById('offline');
+  if (!el) return;
+  el.hidden = !savedAt;
+  if (savedAt) {
+    const d = new Date(savedAt);
+    el.textContent = `Hors ligne : collection du ${d.toLocaleDateString('fr-FR')} à ${d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}, en lecture seule.`;
+  }
+}
+// Retour du réseau : on recharge les données fraîches
+window.addEventListener('online', () => {
+  if (!offlineSince) return;
+  invalidate();
+  historyCache = null;
+  route();
+});
 const invalidate = () => (cache = null);
 
 const photoUrls = new Map();
@@ -407,10 +450,7 @@ async function viewDashboard() {
   drawChart();
 }
 
-// Variations : valeur actuelle comparée à celle d'il y a N jours (ajustement inclus, valeur manuelle prioritaire le même jour).
-// Le 9 décembre 2026, la base des prix a changé (prix moyen pour le scellé, moyenne 30 jours pour les cartes) :
-// on ne compare jamais à une valeur antérieure, le saut viendrait du changement de méthode et non du marché.
-const PRICE_BASIS_DATE = '2026-12-09';
+// Variations : valeur actuelle comparée à celle d'il y a N jours (règles dans prix.js : movesAt).
 const MOVE_RANGES = { '7 jours': 7, '30 jours': 30 };
 let currentMove = '7 jours';
 let historyCache = null;
@@ -418,26 +458,7 @@ function loadHistory() {
   historyCache ??= selectAll(() => sb.from('price_history').select('item_id,date,value,source').order('id'));
   return historyCache.catch((e) => { historyCache = null; throw e; });
 }
-// Variation de chaque élément entre sa valeur au jour de référence et sa valeur actuelle
-function computeMoves(items, hist, days) {
-  const ref = [daysAgo(days), PRICE_BASIS_DATE].sort()[1];
-  if (ref >= today()) return { ref, moves: null };
-  const byItem = new Map();
-  for (const h of hist) {
-    if (h.date > ref) continue;
-    const b = byItem.get(h.item_id);
-    if (!b || h.date > b.date || (h.date === b.date && h.source === 'manuel')) byItem.set(h.item_id, h);
-  }
-  const moves = items.filter((i) => i.current).map((i) => {
-    const h = byItem.get(i.id);
-    if (!h || h.date < PRICE_BASIS_DATE && h.source !== 'manuel') return null;
-    const before = h.source === 'manuel' ? Number(h.value) : applyAdjust(h.value, i.price_adjust);
-    const now = Number(i.current.value);
-    if (!before || Math.abs(now - before) < 0.005) return null;
-    return { i, unit: now - before, delta: (now - before) * i.quantity, pct: ((now - before) / before) * 100 };
-  }).filter(Boolean);
-  return { ref, moves };
-}
+const computeMoves = (items, hist, days) => movesAt(items, hist, today(), days);
 const moveRow = (m) => `<li><a href="#/item/${m.i.id}"><span>${flag(m.i.language)} ${esc(m.i.name)}${m.i.quantity > 1 ? ` <span class="muted">×${m.i.quantity}</span>` : ''}<br><span class="sub">${esc(describe(m.i))}</span></span>
     <span class="price ${m.delta > 0 ? 'up' : 'down'}">${m.delta > 0 ? '+' : ''}${eur(m.delta)}<br><span class="sub">${m.pct > 0 ? '+' : ''}${m.pct.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %</span></span></a></li>`;
 async function showMoves(items) {
@@ -458,17 +479,16 @@ async function showMoves(items) {
     : `<p class="muted small">Aucune variation depuis le ${frDate(ref)}.</p>`;
 }
 
-// Alertes : variation d'au moins 15 % en 7 jours (et d'au moins 1 € l'unité, pour ignorer les petits prix)
-const ALERT_PCT = 15, ALERT_MIN_EUR = 1, ALERT_DAYS = 7;
+// Alertes : seuils dans prix.js (ALERT)
 async function showAlerts(items) {
   const el = document.getElementById('alerts');
   if (!el) return;
   let hist;
   try { hist = await loadHistory(); } catch { return; }
-  const { moves } = computeMoves(items, hist, ALERT_DAYS);
-  const hits = (moves ?? []).filter((m) => Math.abs(m.pct) >= ALERT_PCT && Math.abs(m.unit) >= ALERT_MIN_EUR).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+  const { moves } = computeMoves(items, hist, ALERT.days);
+  const hits = (moves ?? []).filter(isAlert).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
   if (!hits.length || !document.body.contains(el)) return;
-  el.innerHTML = `<details class="card alert"><summary><strong>⚠ ${hits.length} variation${hits.length > 1 ? 's' : ''} de plus de ${ALERT_PCT} % en ${ALERT_DAYS} jours</strong></summary>
+  el.innerHTML = `<details class="card alert"><summary><strong>⚠ ${hits.length} variation${hits.length > 1 ? 's' : ''} de plus de ${ALERT.pct} % en ${ALERT.days} jours</strong></summary>
     <ul class="list moves">${hits.map(moveRow).join('')}</ul></details>`;
 }
 
@@ -1023,6 +1043,7 @@ async function showItemForm(body, item, card = null) {
       ${card ? `<div class="notice">Vérifie que c'est bien ta carte : <strong>${esc(card.name)}</strong>, ${esc(card.set?.name)} ${esc(defaults.card_number)}${card.rarity ? ` · ${esc(card.rarity)}` : ''}.</div>` : ''}
       ${editing && cat !== 'scelle' ? `<div class="card small">${tcgId ? `Carte TCGdex : <strong>${esc(tcgId)}</strong>` : '<span class="muted">Pas reliée à une carte TCGdex : pas d\'image ni de prix Cardmarket automatiques.</span>'}
         <br><button type="button" class="link" id="relink">${tcgId ? 'Changer de carte' : 'Relier à une carte TCGdex'}</button></div>` : ''}
+      ${editing ? '' : '<div id="already"></div>'}
       <div><label for="f-name">Nom</label><input id="f-name" name="name" required value="${esc(defaults.name)}"></div>
       ${cat === 'scelle' ? `
         <div class="card stack" id="cmbox">
@@ -1094,6 +1115,18 @@ async function showItemForm(body, item, card = null) {
   // Scellé : liaison à un produit du catalogue Cardmarket
   let cmId = item.cardmarket_id ?? null;
   let cmPrice = null;
+  // Ajout : signale si cette carte ou ce produit est déjà dans la collection (même langue et variante)
+  const checkSame = async () => {
+    const box = document.getElementById('already');
+    if (!box) return;
+    const same = findSame({
+      category: cat, tcgdex_id: tcgId, cardmarket_id: cat === 'scelle' ? cmId : null, name: form.name.value,
+      language: form.language.value, variant: form.variant?.value || null, grade: form.grade?.value?.trim() || null,
+      tcgplayer_id: cat === 'gradee' ? parseTcgplayerId(form.tcgplayer_id?.value?.trim()) : null,
+    }, await loadItems().catch(() => []));
+    box.innerHTML = same ? `<div class="notice">Déjà dans ta collection : <a href="#/item/${same.id}">${same.quantity} exemplaire${same.quantity > 1 ? 's' : ''}</a>${same.purchase_date ? `, achat du ${frDate(same.purchase_date)}` : ''}. À l'ajout, tu pourras l'ajouter à cette ligne ou en créer une séparée.</div>` : '';
+  };
+  if (!editing) { form.addEventListener('change', checkSame); checkSame(); }
   if (cat === 'scelle') {
     const linked = document.getElementById('slinked');
     const res = document.getElementById('sres');
@@ -1142,6 +1175,7 @@ async function showItemForm(body, item, card = null) {
       res.innerHTML = '';
       document.getElementById('sq').value = '';
       showLinked();
+      checkSame();
     });
   }
 
@@ -1209,6 +1243,18 @@ async function showItemForm(body, item, card = null) {
       if (file && file.size) row.photo_path = await uploadPhoto(file);
 
       let id = item.id;
+      // Même carte ou même produit déjà dans la collection : proposer d'ajouter à cette ligne
+      const same = editing ? null : findSame(row, await loadItems());
+      if (same && confirm(`Tu as déjà « ${same.name} » : ${same.quantity} exemplaire(s)${same.purchase_date ? `, achat du ${frDate(same.purchase_date)}` : ''}.
+
+OK : ajouter à cette ligne (quantité, prix d'achat moyen, frais, notes).
+Annuler : créer une ligne séparée.`)) {
+        await mergeInto(same, { quantity: row.quantity, purchase_price: row.purchase_price, purchase_fees: row.purchase_fees ?? null, notes: row.notes, purchase_date: row.purchase_date });
+        invalidate();
+        toast(`Ajouté à ta ligne existante : ${same.quantity} exemplaires`);
+        location.hash = `#/item/${same.id}`;
+        return;
+      }
       if (editing) {
         const { error } = await sb.from('items').update(row).eq('id', id);
         if (error) throw error;
@@ -1244,8 +1290,10 @@ async function viewItem(id) {
   const items = await loadItems();
   const i = items.find((x) => x.id === id);
   if (!i) { app.innerHTML = '<p>Élément introuvable.</p>'; return; }
-  const { data: hist, error } = await sb.from('price_history').select('*').eq('item_id', id).order('date');
-  if (error) throw error;
+  let { data: hist, error } = await sb.from('price_history').select('*').eq('item_id', id).order('date');
+  // Hors ligne : fiche sans historique plutôt qu'une erreur
+  if (error && offlineSince && isNetErr(error)) hist = [];
+  else if (error) throw error;
   const img = i.image_url ? imgUrl(i.image_url, 'high') : await photoUrl(i.photo_path);
   const photo = i.image_url && i.photo_path ? await photoUrl(i.photo_path) : null;
   const cur = i.current;
@@ -1777,13 +1825,38 @@ async function viewData() {
     const log = document.getElementById('importlog');
     const rows = parseCSV((await file.text()).replace(/^﻿/, ''));
     if (!confirm(`Importer ${rows.length} ligne(s) ?`)) return;
-    let ok = 0, skipped = 0;
+    let ok = 0, skipped = 0, merged = 0, already = 0;
     const errors = [];
-    // Lignes déjà présentes (même référence, langue et variante) : ignorées, pour pouvoir
-    // réimporter un fichier après une erreur sans créer de doublons.
+    // Lignes dont la référence (même carte ou produit, langue et variante) est déjà dans la collection :
+    // au choix, ajoutées à la ligne existante ou ignorées.
     const existing = new Set();
-    const remember = (k) => { if (k) { existing.add(k.base); if (k.full) existing.add(k.full); } };
-    (await loadItems(true)).forEach((i) => remember(importKeys(i)));
+    const lines = new Map(); // clé → ligne non vendue, cible d'une fusion
+    const remember = (k, item) => {
+      if (!k) return;
+      for (const key of [k.base, k.full]) {
+        if (!key) continue;
+        existing.add(key);
+        if (item && !isSold(item) && !lines.has(key)) lines.set(key, item);
+      }
+    };
+    (await loadItems(true)).forEach((i) => remember(importKeys(i), i));
+    // Combien de lignes du fichier correspondent à une ligne existante (ou à une ligne plus haut dans le fichier) ?
+    const seen = new Set(existing);
+    const dups = rows.filter((r) => {
+      const k = importKeys(r);
+      if (!k) return false;
+      if (seen.has(k.full ?? k.base)) return true;
+      seen.add(k.base); if (k.full) seen.add(k.full);
+      return false;
+    });
+    const merge = dups.length > 0 && confirm(`${dups.length} ligne(s) du fichier correspondent à une ligne déjà dans ta collection : ${dups.slice(0, 5).map((r) => r.nom || (r.tcgdex_id ? `carte ${r.tcgdex_id}` : `produit Cardmarket ${r.cardmarket_id}`)).join(', ')}${dups.length > 5 ? '…' : ''}.
+
+OK : les ajouter à ces lignes (quantité, prix d'achat moyen, frais, notes).
+Annuler : les ignorer.`);
+    // Réimport du même fichier après une coupure : une ligne dont les notes figurent déjà dans la ligne cible
+    // (ou identique à une ligne sans notes) a déjà été ajoutée : on ne la compte pas deux fois.
+    const alreadyIn = (t, r) => (r.notes ? (t.notes ?? '').includes(r.notes)
+      : !t.notes && t.quantity === Math.max(1, parseInt(r.quantite) || 1) && Number(t.purchase_price ?? NaN) === Number(num(r.prix_achat) ?? NaN) && (t.purchase_date ?? '') === (r.date_achat || ''));
     // Garde l'écran allumé pendant l'import : un écran qui se verrouille coupe le réseau de la page.
     let lock = null;
     try { lock = await navigator.wakeLock?.request('screen'); } catch { /* non disponible : tant pis */ }
@@ -1791,10 +1864,19 @@ async function viewData() {
     for (const [n, r] of rows.entries()) {
       log.textContent = `Import ${n + 1}/${rows.length}… Garde l'appli ouverte.`;
       const k = importKeys(r);
-      if (k && existing.has(k.full ?? k.base)) { skipped++; continue; }
       try {
-        const variant = await importRow(r);
-        if (k) remember({ base: k.base, full: `${k.base}|${variant ?? ''}` });
+        if (k && existing.has(k.full ?? k.base)) {
+          const target = merge ? lines.get(k.full ?? k.base) : null;
+          if (!target) { skipped++; continue; }
+          if (alreadyIn(target, r)) { already++; continue; }
+          const fees = num(r.frais);
+          if (fees != null && !(fees >= 0)) throw new Error(`frais illisibles « ${r.frais} »`);
+          await mergeInto(target, { quantity: Math.max(1, parseInt(r.quantite) || 1), purchase_price: num(r.prix_achat), purchase_fees: fees, notes: r.notes || null, purchase_date: r.date_achat || null });
+          merged++;
+          continue;
+        }
+        const row = await importRow(r);
+        if (k) remember({ base: k.base, full: `${k.base}|${row.variant ?? ''}` }, row);
         ok++;
       } catch (err) {
         if (isNetErr(err)) { stopped = n + 2; break; }
@@ -1804,7 +1886,7 @@ async function viewData() {
     lock?.release().catch(() => {});
     if (stopped) errors.unshift(`Connexion perdue à la ligne ${stopped} : import arrêté. Relance le même fichier, appli ouverte et écran allumé : les lignes déjà importées seront ignorées.`);
     invalidate();
-    log.innerHTML = `<p><strong>${ok}</strong> ligne(s) importée(s).${skipped ? ` ${skipped} déjà présente(s), ignorée(s).` : ''}</p>${errors.length ? '<p>Tu peux réimporter le même fichier : seules les lignes manquantes seront ajoutées.</p>' : ''}${errors.length ? `<p class="down">${errors.length} erreur(s) :</p><ul>${errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
+    log.innerHTML = `<p><strong>${ok}</strong> ligne(s) importée(s).${merged ? ` ${merged} ajoutée(s) à une ligne existante.` : ''}${already ? ` ${already} déjà ajoutée(s) lors d'un import précédent, ignorée(s).` : ''}${skipped ? ` ${skipped} déjà présente(s), ignorée(s).` : ''}</p>${errors.length ? '<p>Tu peux réimporter le même fichier : seules les lignes manquantes seront ajoutées.</p>' : ''}${errors.length ? `<p class="down">${errors.length} erreur(s) :</p><ul>${errors.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}`;
     e.target.value = '';
   });
 }
@@ -1875,6 +1957,40 @@ function importKeys(x) {
   const base = [cat, ref, String(x.langue ?? x.language ?? 'FR').toUpperCase()].join('|');
   const variant = x.variante ?? x.variant;
   return { base, full: variant ? `${base}|${variant}` : null };
+}
+
+// Fusion d'un achat dans une ligne existante (même carte ou même produit) :
+// quantités additionnées, prix d'achat moyen pondéré, frais additionnés, notes complétées, date la plus ancienne.
+// Si l'un des deux prix d'achat est inconnu, la moyenne serait fausse : le prix devient vide (signalé dans « À compléter »).
+function mergedFields(i, add) {
+  const q = i.quantity + add.quantity;
+  const upd = { quantity: q };
+  upd.purchase_price = i.purchase_price != null && add.purchase_price != null
+    ? round2((Number(i.purchase_price) * i.quantity + Number(add.purchase_price) * add.quantity) / q) : null;
+  if (i.purchase_fees != null || add.purchase_fees != null) upd.purchase_fees = round2(Number(i.purchase_fees ?? 0) + Number(add.purchase_fees ?? 0));
+  const note = add.notes || `Ajout : ${[add.purchase_date, `${add.quantity} × ${add.purchase_price != null ? eur(add.purchase_price) : 'prix inconnu'}`].filter(Boolean).join(' ')}`;
+  upd.notes = i.notes ? `${i.notes} ; ${note}` : note;
+  const dates = [i.purchase_date, add.purchase_date].filter(Boolean).sort();
+  if (dates.length) upd.purchase_date = dates[0];
+  return upd;
+}
+async function mergeInto(i, add) {
+  const upd = mergedFields(i, add);
+  const { error } = await netRetry(() => sb.from('items').update(upd).eq('id', i.id));
+  if (error) throw error;
+  Object.assign(i, upd);
+  return upd;
+}
+// Ligne non vendue de même référence (carte TCGdex + variante, produit Cardmarket, fiche TCGplayer + note, ou nom) et même langue
+function findSame(x, items) {
+  const k = importKeys(x);
+  if (!k) return null;
+  const want = k.full ?? k.base;
+  return items.find((i) => {
+    if (isSold(i) || i.id === x.id) return false;
+    const ki = importKeys(i);
+    return ki && (ki.full === want || ki.base === want);
+  }) ?? null;
 }
 
 // Coupure réseau (écran verrouillé, appli en arrière-plan, réseau mobile instable) : on attend que la page
@@ -1954,19 +2070,25 @@ async function importRow(r) {
     const { error: e2 } = await netRetry(() => sb.from('price_history').upsert(prices, { onConflict: 'item_id,date,source' }));
     if (e2) throw e2;
   }
-  return row.variant;
+  return row;
 }
 
 // ---------------------------------------------------------------------------
 // Démarrage
 // ---------------------------------------------------------------------------
 document.getElementById('logout').addEventListener('click', async () => {
+  localStorage.removeItem(SNAPSHOT_KEY);
   await sb.auth.signOut();
 });
 
 sb.auth.onAuthStateChange((_event, session) => {
   const was = user?.id;
   user = session?.user ?? null;
+  // Sans réseau, la session peut ne pas se rafraîchir : on garde l'accès en lecture à la dernière copie
+  if (!user && _event !== 'SIGNED_OUT') {
+    const snap = !navigator.onLine && readSnapshot();
+    if (snap?.user) user = { id: snap.user, offline: true };
+  }
   if (was === user?.id && _event !== 'INITIAL_SESSION') return;
   invalidate();
   document.getElementById('nav').hidden = !user;

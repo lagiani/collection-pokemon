@@ -62,3 +62,38 @@ async function fetchTcgdex(kind, id, delays = [1500, 4000, 10000]) {
     await new Promise((r) => setTimeout(r, delays[attempt]));
   }
 }
+
+// ---------------------------------------------------------------------------
+// Variations et alertes : mêmes règles dans l'application et dans les notifications du relevé.
+// Le 9 décembre 2026, la base des prix a changé (prix moyen pour le scellé, moyenne 30 jours pour les cartes) :
+// on ne compare jamais à un prix automatique antérieur, le saut viendrait du changement de méthode et non du marché.
+export const PRICE_BASIS_DATE = '2026-12-09';
+// Alerte : au moins 15 % en 7 jours, et au moins 1 € l'unité pour ignorer les petits prix
+export const ALERT = { pct: 15, minEur: 1, days: 7 };
+export const isAlert = (m) => Math.abs(m.pct) >= ALERT.pct && Math.abs(m.unit) >= ALERT.minEur;
+
+const shiftDate = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const adjusted = (h, adj) => (h.source === 'manuel' ? Number(h.value) : round2(Number(h.value) * (1 + (Number(adj) || 0) / 100)));
+
+// Variation de chaque élément entre la date de référence (asOf − days, jamais avant PRICE_BASIS_DATE) et asOf.
+// hist : lignes { item_id, date, value, source } ; valeur manuelle prioritaire le même jour ; ajustement appliqué aux prix automatiques.
+// Renvoie { ref, moves: [{ i, before, now, unit, delta, pct }] }, ou moves: null s'il n'y a pas encore d'historique comparable.
+export function movesAt(items, hist, asOf, days) {
+  const ref = [shiftDate(asOf, -days), PRICE_BASIS_DATE].sort()[1];
+  if (ref >= asOf) return { ref, moves: null };
+  // Même jour : la valeur manuelle l'emporte, sinon la ligne la plus récente (hist trié par id)
+  const pick = (b, h) => !b || h.date > b.date || (h.date === b.date && (h.source === 'manuel' || b.source !== 'manuel'));
+  const atRef = new Map(), atNow = new Map();
+  for (const h of hist) {
+    if (h.date <= ref && pick(atRef.get(h.item_id), h)) atRef.set(h.item_id, h);
+    if (h.date <= asOf && pick(atNow.get(h.item_id), h)) atNow.set(h.item_id, h);
+  }
+  const moves = items.filter((i) => !(i.sold_date && i.sold_date <= asOf)).map((i) => {
+    const r = atRef.get(i.id), n = atNow.get(i.id);
+    if (!r || !n || (r.date < PRICE_BASIS_DATE && r.source !== 'manuel')) return null;
+    const before = adjusted(r, i.price_adjust), now = adjusted(n, i.price_adjust);
+    if (!before || Math.abs(now - before) < 0.005) return null;
+    return { i, before, now, unit: now - before, delta: (now - before) * i.quantity, pct: ((now - before) / before) * 100 };
+  }).filter(Boolean);
+  return { ref, moves };
+}
