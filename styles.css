@@ -211,3 +211,9 @@ h3 { font-size: 1rem; margin: 18px 0 8px; }
 .list li.wish.hit .wrow { background: color-mix(in srgb, var(--up, #1a7f37) 8%, transparent); }
 .alert { border-left: 4px solid var(--down); }
 .offline { background: var(--line); color: var(--ink-2); font-size: .85rem; text-align: center; padding: 6px 12px; }
+details.seller { padding: 10px 12px; }
+details.seller summary { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: center; cursor: pointer; list-style: none; }
+details.seller summary::-webkit-details-marker { display: none; }
+details.seller .price { text-align: right; font-weight: 600; white-space: nowrap; }
+details.seller .sub { font-size: .8rem; color: var(--ink-2); font-weight: 400; }
+details.seller .list { margin-top: 8px; }

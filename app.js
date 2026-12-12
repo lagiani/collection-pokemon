@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 import { TCGDEX, pickPrice, cardPriceStats, fetchCard, fetchSet, round2, PRICE_BASIS_DATE, ALERT, isAlert, movesAt } from './prix.js';
 import { lineChart, donutChart } from './chart.js';
+import { sellerShares, UNKNOWN } from './vendeurs.js';
 
 // ---------------------------------------------------------------------------
 // Outils
@@ -14,7 +15,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -275,12 +276,13 @@ const routes = {
   modifier: viewEdit,
   donnees: viewData,
   souhaits: viewWishlist,
+  vendeurs: viewSellers,
 };
 
 async function route() {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : name === 'souhaits' ? '' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs'].includes(name) ? '' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
@@ -391,6 +393,7 @@ async function viewDashboard() {
     </section>
     <div id="alerts"></div>
     <a class="card small" id="wishcard" style="display:block;color:inherit;text-decoration:none" href="#/souhaits">Liste de souhaits ›</a>
+    <a class="card small" style="display:block;color:inherit;text-decoration:none" href="#/vendeurs">Bilan par vendeur ›</a>
     <div id="todo"></div>
     ${stale.length ? `<details class="card reminder">
       <summary><strong>${stale.length} valeur${stale.length > 1 ? 's' : ''} à mettre à jour</strong>
@@ -1533,6 +1536,53 @@ async function viewEdit(id) {
   const body = document.getElementById('editbody');
   if (linkIntent && i.category !== 'scelle') { linkIntent = false; return showCardSearch(body, i.category, i); }
   await showItemForm(body, i);
+}
+
+// ---------------------------------------------------------------------------
+// Bilan par vendeur : vendeur lu dans les notes d'achat (vendeurs.js) ; une ligne achetée chez plusieurs
+// vendeurs est répartie au prorata des montants indiqués. Valeur : valeur actuelle, ou produit de la vente si vendu.
+// ---------------------------------------------------------------------------
+async function viewSellers() {
+  const items = await loadItems();
+  const sellers = new Map();
+  for (const i of items) {
+    const cost = costOf(i);
+    const value = isSold(i) ? proceedsOf(i) : i.current ? Number(i.current.value) * i.quantity : null;
+    for (const { seller, share } of sellerShares(i.notes)) {
+      const s = sellers.get(seller) ?? { name: seller, paid: 0, value: 0, qty: 0, lines: [], missing: 0 };
+      s.qty += i.quantity * share;
+      s.lines.push({ i, share });
+      // Totaux : seulement les lignes dont le prix d'achat et la valeur sont connus, pour comparer ce qui est comparable
+      if (cost != null && value != null) { s.paid += cost * share; s.value += value * share; } else s.missing++;
+      sellers.set(seller, s);
+    }
+  }
+  const list = [...sellers.values()].sort((a, b) => (a.name === UNKNOWN) - (b.name === UNKNOWN) || b.paid - a.paid);
+  const tot = list.reduce((t, s) => ({ paid: t.paid + s.paid, value: t.value + s.value }), { paid: 0, value: 0 });
+  const gap = (s) => {
+    const d = s.value - s.paid;
+    return s.paid ? `<span class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : ''}${eur(d)}<span class="sub"> ${d >= 0 ? '+' : ''}${(d / s.paid * 100).toLocaleString('fr-FR', { maximumFractionDigits: 0 })} %</span></span>` : '<span class="muted">—</span>';
+  };
+  const pctTxt = (x) => `${(x * 100).toLocaleString('fr-FR', { maximumFractionDigits: 0 })} %`;
+  app.innerHTML = `<h2>Bilan par vendeur</h2>
+    <div class="card small">Payé ${eur(tot.paid)} · valeur ${eur(tot.value)} · ${gap(tot)}
+      <p class="muted" style="margin:6px 0 0">Vendeur lu dans les notes d'achat ; une ligne achetée chez plusieurs vendeurs est répartie au prorata des montants indiqués. Payé : prix d'achat et frais. Valeur : valeur actuelle, ou montant de la vente pour ce que tu as vendu. Les lignes sans prix d'achat ou sans valeur sont listées mais pas comptées.</p></div>
+    ${list.map((s) => `<details class="card seller">
+      <summary><span class="sname"><strong>${esc(s.name)}</strong><br><span class="sub">${s.qty.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} objet${s.qty >= 2 ? 's' : ''} · ${s.lines.length} ligne${s.lines.length > 1 ? 's' : ''}${s.missing ? ` · ${s.missing} non comptée${s.missing > 1 ? 's' : ''}` : ''}</span></span>
+        <span class="price">${eur(s.paid)}<br><span class="sub">→ ${eur(s.value)}</span><br>${gap(s)}</span></summary>
+      ${itemList(s.lines.sort((a, b) => (costOf(b.i) ?? 0) * b.share - (costOf(a.i) ?? 0) * a.share).map((l) => l.i), (i) => {
+        const l = s.lines.find((x) => x.i === i);
+        const parts = [];
+        if (l.share < 0.999) {
+          const v = isSold(i) ? proceedsOf(i) : i.current ? Number(i.current.value) * i.quantity : null;
+          parts.push(`part ${pctTxt(l.share)}${v != null ? `, soit ${eur(v * l.share)}` : ''}`);
+        }
+        if (costOf(i) == null) parts.push('sans prix d\'achat');
+        if (!isSold(i) && !i.current) parts.push('sans valeur');
+        return parts.join(' · ');
+      })}
+    </details>`).join('')}`;
+  hydrateThumbs();
 }
 
 // ---------------------------------------------------------------------------
