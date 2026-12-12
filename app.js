@@ -18,7 +18,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 24;
+const APP_VERSION = 25;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -867,10 +867,16 @@ async function viewSets() {
 // Une requête TCGdex par carte : l'API ne donne ni prix ni variantes dans la liste d'un set.
 async function getSetDetails(set, onProgress) {
   const key = `setdetails:${set.id}`;
+  let old = null;
   try {
     const c = JSON.parse(localStorage.getItem(key));
-    if (c && Date.now() - c.t < 12 * 3600e3 && Object.keys(c.cards).length === (set.cards ?? []).length) return c.cards;
+    if (c && Object.keys(c.cards).length === (set.cards ?? []).length) {
+      if (Date.now() - c.t < 12 * 3600e3) return c.cards;
+      old = c.cards;
+    }
   } catch { /* cache illisible : on recharge */ }
+  // Hors ligne : la copie sert quel que soit son âge
+  if (old && (offlineSince || !navigator.onLine)) return old;
   const cards = {}, queue = [...(set.cards ?? [])];
   let done = 0;
   await Promise.all(Array.from({ length: 6 }, async () => {
