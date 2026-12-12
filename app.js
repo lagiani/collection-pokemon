@@ -18,7 +18,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 23;
+const APP_VERSION = 24;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -94,8 +94,30 @@ async function selectAll(build) {
 
 // Cache du catalogue avec la valeur actuelle de chaque élément
 let cache = null;
+// Premier affichage de la session : la copie gardée sur le téléphone sert tout de suite, puis les données fraîches
+// la remplacent dès qu'elles arrivent (la page se redessine si elle ne contient pas de formulaire en cours).
+let warmStart = true;
+const LIVE_ROUTES = new Set(['', 'catalogue', 'sets', 'set', 'item', 'vendeurs', 'acompleter']);
 async function loadItems(force = false) {
   if (cache && !force) return cache;
+  if (warmStart && !force) {
+    warmStart = false;
+    const snap = readSnapshot();
+    if (snap && snap.user && snap.user === user?.id) {
+      cache = snap.items;
+      fetchItems().then((fresh) => {
+        if (JSON.stringify(fresh) === JSON.stringify(snap.items)) return;
+        const name = location.hash.replace(/^#\/?/, '').split('/')[0];
+        if (LIVE_ROUTES.has(name)) rerender();
+      }).catch(() => {});
+      return cache;
+    }
+  }
+  warmStart = false;
+  return fetchItems();
+}
+async function fetchItems() {
+  const gen = cacheGen;
   let items, values;
   try {
     [items, values] = await Promise.all([
@@ -111,8 +133,10 @@ async function loadItems(force = false) {
     return cache;
   }
   const byId = new Map(values.map((v) => [v.item_id, v]));
-  cache = items.map((i) => ({ ...i, current: byId.get(i.id) ?? null }));
+  const fresh = items.map((i) => ({ ...i, current: byId.get(i.id) ?? null }));
   setOffline(null);
+  if (gen !== cacheGen) return fresh;
+  cache = fresh;
   saveSnapshot(cache);
   return cache;
 }
@@ -147,7 +171,9 @@ window.addEventListener('online', () => {
   historyCache = null;
   route();
 });
-const invalidate = () => (cache = null);
+// Génération : une réponse partie avant une modification ne doit pas remplacer les données d'après
+let cacheGen = 0;
+const invalidate = () => { cache = null; cacheGen++; };
 
 const photoUrls = new Map();
 async function photoUrl(path) {
@@ -283,7 +309,7 @@ const routes = {
   acompleter: viewTodo,
 };
 
-async function route() {
+async function route(keepScroll = false) {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
   document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter'].includes(name) ? '' : name)));
@@ -294,7 +320,12 @@ async function route() {
     console.error(e);
     app.innerHTML = `<div class="notice">Erreur : ${esc(e.message ?? e)}</div>`;
   }
-  window.scrollTo(0, 0);
+  if (keepScroll !== true) window.scrollTo(0, 0);
+}
+// Données fraîches arrivées : on redessine la page sans remonter en haut
+function rerender() {
+  const y = window.scrollY;
+  route(true).then(() => window.scrollTo(0, y));
 }
 window.addEventListener('hashchange', route);
 
@@ -443,9 +474,17 @@ async function viewDashboard() {
 
   const drawChart = async () => {
     const [days, step] = RANGES[currentRange];
-    const { data, error } = await sb.rpc('collection_history', { p_from: daysAgo(days), p_step: step });
+    let { data, error } = await sb.rpc('collection_history', { p_from: daysAgo(days), p_step: step });
     const el = document.getElementById('chart');
     if (!el) return;
+    // Courbe gardée sur le téléphone, pour l'afficher hors ligne
+    const key = `courbe:${currentRange}`;
+    if (!error) { try { localStorage.setItem(key, JSON.stringify(data)); } catch { /* stockage plein */ } }
+    else if (isNetErr(error)) {
+      try { data = JSON.parse(localStorage.getItem(key)); } catch { data = null; }
+      if (!data) { el.innerHTML = '<p class="muted small">Courbe indisponible hors ligne : elle s\'affichera au retour du réseau.</p>'; return; }
+      error = null;
+    }
     if (error) { el.innerHTML = `<p class="muted small">${esc(error.message)}</p>`; return; }
     // On ignore les jours précédant le premier relevé
     const pts = data.map((r) => ({ d: r.d, v: Number(r.total) }));
@@ -483,7 +522,10 @@ async function showMoves(items) {
   const el = document.getElementById('moves');
   if (!el) return;
   let hist;
-  try { hist = await loadHistory(); } catch (e) { el.innerHTML = `<p class="muted small">${esc(e.message ?? e)}</p>`; return; }
+  try { hist = await loadHistory(); } catch (e) {
+    el.innerHTML = `<p class="muted small">${isNetErr(e) ? 'Variations indisponibles hors ligne : elles s\'afficheront au retour du réseau.' : esc(e.message ?? e)}</p>`;
+    return;
+  }
   const { ref, moves } = computeMoves(items, hist, MOVE_RANGES[currentMove]);
   if (!moves) { el.innerHTML = `<p class="muted small">Pas encore d'historique comparable : la méthode de prix a changé le ${frDate(PRICE_BASIS_DATE)}. Les variations apparaîtront dès demain.</p>`; return; }
   const row = moveRow;
@@ -721,8 +763,31 @@ async function showCardmarketStats(i) {
 // Sets : progression par set TCGdex (cartes différentes possédées)
 // ---------------------------------------------------------------------------
 const setCache = new Map();
+// Fiche d'un set (liste des cartes) : gardée sur le téléphone. Une copie de moins d'un jour sert directement ;
+// plus ancienne, elle sert tout de suite et se rafraîchit en arrière-plan. Sans réseau ou si TCGdex ne répond pas,
+// la copie sert quel que soit son âge : la page Sets s'affiche aussi hors ligne.
+const SET_FRESH = 24 * 3600e3;
+function readSetCopy(id) {
+  try { return JSON.parse(localStorage.getItem(`set:${id}`)); } catch { return null; }
+}
+function fetchSetAndKeep(id, delays) {
+  return fetchSet(id, delays).then((set) => {
+    try { localStorage.setItem(`set:${id}`, JSON.stringify({ t: Date.now(), set })); } catch { /* stockage plein */ }
+    return set;
+  });
+}
 function getSet(id) {
-  if (!setCache.has(id)) setCache.set(id, fetchSet(id).catch((e) => { setCache.delete(id); throw e; }));
+  if (!setCache.has(id)) {
+    const copy = readSetCopy(id);
+    let p;
+    if (copy?.set) {
+      if (Date.now() - copy.t > SET_FRESH && navigator.onLine) fetchSetAndKeep(id, [3000]).catch(() => {});
+      p = Promise.resolve(copy.set);
+    } else {
+      p = fetchSetAndKeep(id).catch((e) => { setCache.delete(id); throw e; });
+    }
+    setCache.set(id, p);
+  }
   return setCache.get(id);
 }
 window.noImg = (el) => { const d = document.createElement('div'); d.className = 'noimg'; d.textContent = 'Pas d\'image'; el.replaceWith(d); };
@@ -795,7 +860,7 @@ async function viewSets() {
     <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
     ${entries.map((e) => `<a class="setrow card" href="#/set/${encodeURIComponent(e.key)}">
       ${logoImg(logos[e.sets[0].id])}<div class="setname">${esc(e.name)}${e.sub ? `<br><span class="small muted">${esc(e.sub)}</span>` : ''}</div>${progress(e)}</a>`).join('')}
-    ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (TCGdex ne répond pas) : recharge la page.</p>` : ''}`;
+    ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (${offlineSince || !navigator.onLine ? 'hors ligne : jamais ouverts avec du réseau sur ce téléphone' : 'TCGdex ne répond pas'}) : recharge la page${offlineSince || !navigator.onLine ? ' une fois le réseau revenu' : ''}.</p>` : ''}`;
 }
 
 // Fiches détaillées des cartes d'un set (variantes et prix), gardées 12 h sur le téléphone.
