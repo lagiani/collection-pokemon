@@ -18,7 +18,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 25;
+const APP_VERSION = 26;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -458,10 +458,12 @@ async function viewDashboard() {
     <div id="moves"><p class="muted small">Chargement…</p></div>
     <h2>Les plus précieux</h2>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
-    <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>`;
+    <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>
+    <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p>`;
   hydrateThumbs();
   showAlerts(items);
   showWishSummary();
+  showLastRun();
 
   const drawDonut = () => donutChart(document.getElementById('donut'), SPLITS[currentSplit](items));
   document.getElementById('splits').addEventListener('click', (e) => {
@@ -1697,6 +1699,44 @@ async function loadWishes() {
   if (error) throw error;
   return data;
 }
+// Dernier relevé automatique des prix (workflow GitHub « prix.yml », dépôt public : lecture sans jeton).
+// Copie locale pour l'affichage hors ligne.
+const RUNS_URL = 'https://api.github.com/repos/lagiani/collection-pokemon/actions/workflows/prix.yml/runs?per_page=1';
+async function showLastRun() {
+  const el = document.getElementById('lastrun');
+  if (!el) return;
+  let run = null, cached = false;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('releve')); } catch { saved = null; }
+  // GitHub limite les lectures sans jeton (60 par heure) : on réutilise la réponse pendant 5 minutes
+  if (saved?.checked && Date.now() - saved.checked < 5 * 60e3) run = saved;
+  else try {
+    const res = await fetch(RUNS_URL, { headers: { Accept: 'application/vnd.github+json' }, cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const r = (await res.json()).workflow_runs?.[0];
+    if (!r) throw new Error('aucun relevé');
+    run = { status: r.status, conclusion: r.conclusion, at: r.run_started_at ?? r.created_at, url: r.html_url, checked: Date.now() };
+    localStorage.setItem('releve', JSON.stringify(run));
+  } catch {
+    run = saved; cached = !!run;
+  }
+  if (!document.body.contains(el)) return;
+  if (!run) { el.textContent = 'Dernier relevé des prix : information indisponible'; return; }
+  const at = new Date(run.at);
+  const dayKey = (d) => d.toLocaleDateString('fr-FR');
+  const now = new Date(), yesterday = new Date(now.getTime() - 864e5);
+  const day = dayKey(at) === dayKey(now) ? 'aujourd\'hui' : dayKey(at) === dayKey(yesterday) ? 'hier' : `le ${at.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' })}`;
+  const time = at.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  const running = run.status !== 'completed';
+  const ok = !running && run.conclusion === 'success';
+  const state = running ? '<strong>en cours</strong>'
+    : ok ? '<strong class="up">réussi</strong>'
+    : `<strong class="down">échoué</strong> (<a href="${esc(run.url)}" target="_blank" rel="noopener">voir le détail</a>)`;
+  const notToday = !running && dayKey(at) !== dayKey(now) ? ' · celui d\'aujourd\'hui n\'a pas encore eu lieu (il passe chaque matin)' : '';
+  el.classList.toggle('late', !running && (!ok || dayKey(at) !== dayKey(now)));
+  el.innerHTML = `Dernier relevé des prix : ${day} à ${time}, ${state}${notToday}${cached ? ' <span class="muted">(hors ligne : dernière information connue)</span>' : ''}`;
+}
+
 async function showWishSummary() {
   const el = document.getElementById('wishtile');
   if (!el) return;

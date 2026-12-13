@@ -222,3 +222,8 @@ details.seller .list { margin-top: 8px; }
 .tiles.mini .label { font-size: .7rem; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tiles.mini .val { font-size: .95rem; white-space: nowrap; }
 .tiles.mini .sub { font-size: .7rem; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Dernier relevé des prix, en bas de l'accueil */
+.lastrun { margin: 18px 0 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); }
+.lastrun strong { color: var(--ink); }
+.lastrun.late { border-color: #d9822b; }
