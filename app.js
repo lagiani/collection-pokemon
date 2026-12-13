@@ -18,7 +18,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 26;
+const APP_VERSION = 27;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -563,10 +563,10 @@ const MISSING = {
 };
 function missingOf(i) {
   const m = [];
-  const linked = (i.category === 'scelle' && i.cardmarket_id) || (i.category === 'carte' && i.tcgdex_id) || (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && i.tcgplayer_id);
+  const linked = (i.category === 'scelle' && i.cardmarket_id) || (i.category === 'carte' && (i.tcgdex_id || i.cardmarket_id)) || (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && i.tcgplayer_id);
   if (!i.current) m.push(['valeur', linked ? 'prix au prochain relevé' : 'sans valeur']);
   if (i.category === 'scelle' && !i.cardmarket_id) m.push(['lien', 'non relié à Cardmarket']);
-  if (i.category === 'carte' && !i.tcgdex_id) m.push(['lien', 'non reliée à TCGdex']);
+  if (i.category === 'carte' && !i.tcgdex_id && !i.cardmarket_id) m.push(['lien', 'non reliée (ni TCGdex ni Cardmarket)']);
   if (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && !i.tcgplayer_id) m.push(['lien', 'PSA sans fiche TCGplayer']);
   if (i.purchase_price == null) m.push(['achat', 'sans prix d\'achat']);
   if (!i.image_url && !i.photo_path) m.push(['image', 'sans image']);
