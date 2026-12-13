@@ -54,6 +54,8 @@ console.log(`${items.length} cartes suivies, ${ids.length} fiches TCGdex à inte
 // Interrogation de TCGdex, 4 requêtes à la fois pour rester raisonnable.
 // Les fiches en erreur sont retentées jusqu'à 3 fois, après une pause croissante.
 const cards = new Map();
+// Fiches Cardmarket séparées des reverses (sets récents comme Héros Transcendants : TCGdex n'en donne pas le prix)
+const reverseProducts = new Map();
 let failures = ids;
 for (const pause of [0, 10000, 30000, 90000]) {
   if (!failures.length) break;
@@ -69,6 +71,8 @@ for (const pause of [0, 10000, 30000, 90000]) {
         try {
           const card = await fetchCard(id);
           cards.set(id, card.pricing?.cardmarket ?? null);
+          const rev = (card.variants_detailed ?? []).filter((v) => /^reverse$/i.test(v.type ?? '')).map((v) => v.thirdParty?.cardmarket).filter(Number.isInteger);
+          if (rev.length) reverseProducts.set(id, rev);
         } catch (e) {
           failures.push(id);
         }
@@ -79,10 +83,13 @@ for (const pause of [0, 10000, 30000, 90000]) {
 
 const rows = [];
 let withoutPrice = 0;
+const reverseFallback = [];
 for (const item of items) {
   const price = pickPrice(cards.get(item.tcgdex_id), item.variant);
   if (!price) {
-    withoutPrice++;
+    // Reverse sans prix chez TCGdex : on le cherchera dans le guide de prix Cardmarket
+    if (item.variant === 'reverse' && reverseProducts.has(item.tcgdex_id)) reverseFallback.push(item);
+    else withoutPrice++;
     continue;
   }
   if (latest.get(item.id) === price.value) continue;
@@ -97,8 +104,19 @@ for (const item of items) {
   });
 }
 
+const guide = sealed.length || reverseFallback.length ? await downloadPriceGuide() : null;
+
+// Reverses : plusieurs fiches possibles (motifs différents) ; on retient la moins chère, par prudence
+for (const item of reverseFallback) {
+  const prices = reverseProducts.get(item.tcgdex_id).map((id) => pickGuidePrice(guide.get(id))).filter(Boolean);
+  if (!prices.length) { withoutPrice++; continue; }
+  const price = prices.reduce((a, b) => (b.value < a.value ? b : a));
+  if (latest.get(item.id) === price.value) continue;
+  rows.push({ item_id: item.id, user_id: item.user_id, date: today, value: price.value, low: price.low, avg30: price.avg30, source: 'cardmarket' });
+}
+if (reverseFallback.length) console.log(`${reverseFallback.length} reverses prises dans le guide Cardmarket (fiche reverse séparée).`);
+
 if (sealed.length) {
-  const guide = await downloadPriceGuide();
   let sealedWithout = 0;
   for (const item of sealed) {
     const price = pickGuidePrice(guide.get(item.cardmarket_id));
