@@ -18,7 +18,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 27;
+const APP_VERSION = 28;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -792,6 +792,13 @@ function getSet(id) {
   }
   return setCache.get(id);
 }
+// Image avec adresses de secours (data-alt, séparées par des espaces) : on essaie la suivante, sinon « Pas d'image »
+window.imgNext = (el) => {
+  const alt = (el.dataset.alt ?? '').split(' ').filter(Boolean);
+  if (!alt.length) return noImg(el);
+  el.dataset.alt = alt.slice(1).join(' ');
+  el.src = alt[0];
+};
 window.noImg = (el) => { const d = document.createElement('div'); d.className = 'noimg'; d.textContent = 'Pas d\'image'; el.replaceWith(d); };
 let setLogos = null;
 async function getSetLogos() {
@@ -868,7 +875,7 @@ async function viewSets() {
 // Fiches détaillées des cartes d'un set (variantes et prix), gardées 12 h sur le téléphone.
 // Une requête TCGdex par carte : l'API ne donne ni prix ni variantes dans la liste d'un set.
 async function getSetDetails(set, onProgress) {
-  const key = `setdetails:${set.id}`;
+  const key = `setdetails2:${set.id}`;
   let old = null;
   try {
     const c = JSON.parse(localStorage.getItem(key));
@@ -887,7 +894,9 @@ async function getSetDetails(set, onProgress) {
       const d = await fetchCard(c.id).catch(() => null);
       if (d) {
         const v = d.variants ?? {}, cm = d.pricing?.cardmarket;
+        const tp = (d.variants_detailed ?? []).map((x) => x.thirdParty?.tcgplayer).find(Number.isInteger);
         cards[c.id] = {
+          img: tp ? tcgplayerImage(tp) : null,
           v: ['normal', 'holo', 'reverse'].filter((k) => v[k]),
           p: pickPrice(cm, 'normal')?.value ?? null,
           pr: v.reverse ? pickPrice(cm, 'reverse')?.value ?? null : null,
@@ -905,7 +914,9 @@ async function getSetDetails(set, onProgress) {
 const VARIANT_SHORT = { normal: 'normale', holo: 'holo', reverse: 'reverse' };
 
 async function viewSet(key) {
-  const owned = ownedBySet((await loadItems()).filter((i) => !isSold(i)));
+  const items = (await loadItems()).filter((i) => !isSold(i));
+  const owned = ownedBySet(items);
+  const itemImg = new Map(items.map((i) => [i.id, i.image_url ? imgUrl(i.image_url) : null]));
   app.innerHTML = '<p class="muted">Chargement…</p>';
   const [sets, logos] = await Promise.all([Promise.all(key.split('+').map((id) => getSet(id))), getSetLogos()]);
   const st = setStats(sets, owned);
@@ -987,7 +998,14 @@ async function viewSet(key) {
       if (tab === 'miss' && details) slots = slots.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
       return `${sets.length > 1 ? `<h3>${esc(s.name)} (${slots.length})</h3>` : ''}
         ${slots.length ? `<div class="results">${slots.map(({ c, variant, price }) => {
-          const img = c.image ? `<img loading="lazy" alt="" onerror="noImg(this)" src="${esc(imgUrl(c.image))}">` : '<div class="noimg">Pas d\'image</div>';
+          // Image française TCGdex, sinon : image de ta fiche, image TCGplayer, image anglaise TCGdex
+          const serie = s.serie?.id;
+          const urls = c.image ? [imgUrl(c.image)] : [
+            st.mine.has(c.id) ? itemImg.get(st.mine.get(c.id).itemId) : null,
+            details?.[c.id]?.img,
+            serie ? `https://assets.tcgdex.net/en/${serie}/${s.id}/${c.localId}/low.webp` : null,
+          ].filter(Boolean);
+          const img = urls.length ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" onerror="imgNext(this)" data-alt="${esc(urls.slice(1).join(' '))}" src="${esc(urls[0])}">` : '<div class="noimg">Pas d\'image</div>';
           const cap = `<div class="cap">${esc(c.localId)} · ${esc(c.name)}${variant ? ` <span class="muted">(${VARIANT_SHORT[variant]})</span>` : ''}${details ? `<br><strong>${price != null ? eur(price) : 'sans prix'}</strong>` : ''}</div>`;
           return tab === 'have' ? `<a href="#/item/${st.mine.get(c.id).itemId}">${img}${cap}</a>` : `<div class="missing">${img}${cap}</div>`;
         }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Rien d\'acquis pour l\'instant.' : 'Rien ne manque : complet !'}</p>`}`;
