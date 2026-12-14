@@ -227,3 +227,12 @@ details.seller .list { margin-top: 8px; }
 .lastrun { margin: 18px 0 6px; padding: 8px 10px; border-radius: 10px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); }
 .lastrun strong { color: var(--ink); }
 .lastrun.late { border-color: #d9822b; }
+
+/* Mode discret */
+.topbtns { display: flex; align-items: center; gap: 14px; }
+.eye { background: none; border: 0; padding: 4px; color: var(--ink-2); cursor: pointer; display: flex; }
+.eye .shut, html.discret .eye .open { display: none; }
+html.discret .eye .shut { display: block; }
+html.discret .eye { color: var(--accent, #6b8cff); }
+/* Champs de prix des formulaires masqués tant qu'ils n'ont pas le focus */
+html.discret input[name*="price"]:not(:focus), html.discret input[name*="fees"]:not(:focus), html.discret input[name="value"]:not(:focus) { color: transparent; text-shadow: 0 0 9px var(--ink); }
