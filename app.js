@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 29;
+const APP_VERSION = 30;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1005,11 +1005,13 @@ async function viewSet(key) {
         ${slots.length ? `<div class="results">${slots.map(({ c, variant, price }) => {
           // Image française TCGdex, sinon : image de ta fiche, image TCGplayer, image anglaise TCGdex
           const serie = s.serie?.id;
-          const urls = c.image ? [imgUrl(c.image)] : [
+          // (une image TCGdex annoncée peut manquer sur leur serveur : on garde les secours derrière)
+          const urls = [...new Set([
+            c.image ? imgUrl(c.image) : null,
             st.mine.has(c.id) ? itemImg.get(st.mine.get(c.id).itemId) : null,
             details?.[c.id]?.img,
             serie ? `https://assets.tcgdex.net/en/${serie}/${s.id}/${c.localId}/low.webp` : null,
-          ].filter(Boolean);
+          ].filter(Boolean))];
           const img = urls.length ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" onerror="imgNext(this)" data-alt="${esc(urls.slice(1).join(' '))}" src="${esc(urls[0])}">` : '<div class="noimg">Pas d\'image</div>';
           const cap = `<div class="cap">${esc(c.localId)} · ${esc(c.name)}${variant ? ` <span class="muted">(${VARIANT_SHORT[variant]})</span>` : ''}${details ? `<br><strong>${price != null ? eur(price) : 'sans prix'}</strong>` : ''}</div>`;
           return tab === 'have' ? `<a href="#/item/${st.mine.get(c.id).itemId}">${img}${cap}</a>` : `<div class="missing">${img}${cap}</div>`;
