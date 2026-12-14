@@ -9,16 +9,21 @@ import { sellerShares, UNKNOWN } from './vendeurs.js';
 // ---------------------------------------------------------------------------
 const app = document.getElementById('app');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const eur = (n) => (n == null || isNaN(n) ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }));
+// Mode discret : montants masqués à l'écran (les exports et la base ne changent pas)
+const MASK = '•••• €';
+const isDiscret = () => document.documentElement.classList.contains('discret');
+const eur = (n) => (n == null || isNaN(n) ? '—' : isDiscret() ? MASK : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR' }));
 // Montant arrondi à l'euro, pour les petites tuiles
-const eur0 = (n) => (n == null || isNaN(n) ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }));
+// Montants écrits dans un texte libre (notes d'achat) : masqués aussi en mode discret
+const maskText = (t) => (isDiscret() ? String(t).split(/(\d{4}-\d{2}-\d{2})/).map((x, k) => (k % 2 ? x : x.replace(/\d+(?:[\s\u202f.,]\d+)*(?:\s?€)?/g, '•••'))).join('') : t);
+const eur0 = (n) => (n == null || isNaN(n) ? '—' : isDiscret() ? MASK : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 }));
 const signed0 = (n) => `${n >= 0 ? '+' : '−'}${eur0(Math.abs(n))}`;
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 28;
+const APP_VERSION = 29;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1464,7 +1469,7 @@ async function viewItem(id) {
       ${cost != null ? `<dt>Coût de revient</dt><dd>${eur(cost)}</dd>` : ''}
       ${i.tcgdex_id ? `<dt>Référence</dt><dd>${esc(i.tcgdex_id)}</dd>` : ''}
       ${i.tcgplayer_id ? `<dt>Fiche TCGplayer</dt><dd><a href="https://www.tcgplayer.com/product/${Number(i.tcgplayer_id)}" target="_blank" rel="noopener">${Number(i.tcgplayer_id)}</a></dd>` : ''}
-      ${i.notes ? `<dt>Notes</dt><dd>${esc(i.notes)}</dd>` : ''}
+      ${i.notes ? `<dt>Notes</dt><dd>${esc(maskText(i.notes))}</dd>` : ''}
     </dl>
     ${photo ? `<h2>Ma photo</h2><img class="big" onerror="this.remove()" alt="Photo personnelle" src="${esc(photo)}">` : ''}
     ${isSold(i) || i.quantity < 2 ? '' : `<details class="card" style="margin-top:20px" id="splitbox">
@@ -1799,7 +1804,7 @@ async function viewWishlist() {
     list.innerHTML = `<ul class="list">${rows.map(({ w, price, hit }) => `<li class="wish${hit ? ' hit' : ''}"><div class="wrow">
       ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<div class="thumb">${w.kind === 'scelle' ? 'Scellé' : 'Carte'}</div>`}
       <span><span class="name">${flag(w.language)} ${esc(w.name)}</span><br><span class="sub">${esc([w.set_name, w.card_number, w.variant && w.variant !== 'normal' ? VARIANTS[w.variant] ?? w.variant : null].filter(Boolean).join(' · '))}</span>
-        <br><span class="sub">Cible : ${w.target_price != null ? eur(w.target_price) : '—'}${hit ? ' · <strong class="up">au prix cible</strong>' : ''}${w.notes ? ` · ${esc(w.notes)}` : ''}</span>
+        <br><span class="sub">Cible : ${w.target_price != null ? eur(w.target_price) : '—'}${hit ? ' · <strong class="up">au prix cible</strong>' : ''}${w.notes ? ` · ${esc(maskText(w.notes))}` : ''}</span>
         <br><button class="link" data-target="${w.id}">Changer la cible</button> · <button class="link" data-remove="${w.id}">Retirer</button></span>
       <span class="price">${eur(price)}<br><span class="sub">Cardmarket</span></span></div></li>`).join('')}</ul>
       <p class="muted small">Prix Cardmarket du jour, toutes langues confondues : moyenne des ventes 30 jours pour les cartes, prix moyen de vente pour le scellé.</p>`;
@@ -2280,6 +2285,22 @@ async function importRow(r) {
 // ---------------------------------------------------------------------------
 // Démarrage
 // ---------------------------------------------------------------------------
+// Mode discret : mémorisé sur l'appareil ; l'écran en cours est redessiné
+const discretBtn = document.getElementById('discret');
+const applyDiscret = (on) => {
+  document.documentElement.classList.toggle('discret', on);
+  discretBtn.setAttribute('aria-pressed', on);
+  discretBtn.title = on ? 'Afficher les montants' : 'Masquer les montants';
+  discretBtn.setAttribute('aria-label', discretBtn.title);
+};
+applyDiscret(localStorage.getItem('discret') === '1');
+discretBtn.addEventListener('click', () => {
+  const on = !isDiscret();
+  localStorage.setItem('discret', on ? '1' : '0');
+  applyDiscret(on);
+  route();
+});
+
 document.getElementById('logout').addEventListener('click', async () => {
   localStorage.removeItem(SNAPSHOT_KEY);
   await sb.auth.signOut();
@@ -2297,6 +2318,7 @@ sb.auth.onAuthStateChange((_event, session) => {
   invalidate();
   document.getElementById('nav').hidden = !user;
   document.getElementById('logout').hidden = !user;
+  discretBtn.hidden = !user;
   // Hors du rappel : appeler Supabase depuis onAuthStateChange peut bloquer la session
   setTimeout(route, 0);
 });

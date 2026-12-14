@@ -2,7 +2,7 @@
 // info-bulle au survol ou au toucher. Pas de légende : le titre nomme la série.
 
 const W = 640, H = 220, M = { t: 12, r: 12, b: 26, l: 52 };
-const fmtEur = (n) => n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: n >= 1000 ? 0 : 2 });
+const fmtEur = (n) => document.documentElement.classList.contains('discret') ? '•••• €' : n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: n >= 1000 ? 0 : 2 });
 const fmtDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 const fmtDateLong = (d) => new Date(d + 'T00:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 
