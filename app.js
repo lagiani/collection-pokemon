@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 31;
+const APP_VERSION = 32;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -739,21 +739,17 @@ async function viewBulk() {
     <p class="muted small" style="margin-top:0">${items.reduce((s, i) => s + i.quantity, 0)} exemplaires. Les champs laissés vides ne changent rien.</p>
     <form id="bulk" class="stack">
       <div><label for="b-date">Date d'achat</label><input id="b-date" name="date" type="date"></div>
-      <div><label for="b-mode">Prix d'achat</label>
-        <select id="b-mode" name="mode">
-          <option value="keep">Ne pas changer</option>
-          <option value="unit">Même prix unitaire pour toutes</option>
-          <option value="total">Répartir un montant total (colis, lot, port compris)</option>
-          <option value="free">Offertes (0 €)</option>
-        </select></div>
+      <fieldset class="choices"><legend>Prix d'achat</legend>
+        ${[['keep', 'Ne pas changer'], ['unit', 'Même prix unitaire pour toutes'], ['total', 'Répartir un montant total (colis, lot, port compris)'], ['free', 'Offertes (0 €)']]
+          .map(([v, l], k) => `<label class="check"><input type="radio" name="mode" value="${v}" ${k ? '' : 'checked'}> ${l}</label>`).join('')}
+      </fieldset>
       <div id="b-unitbox" hidden><label for="b-unit">Prix unitaire (€)</label><input id="b-unit" name="unit" inputmode="decimal"></div>
       <div id="b-totalbox" class="stack" hidden>
         <div><label for="b-total">Montant total payé (€)</label><input id="b-total" name="total" inputmode="decimal" placeholder="ex. 556,84"></div>
-        <div><label for="b-how">Répartition</label>
-          <select id="b-how" name="how">
-            <option value="valeur" ${unvalued ? 'disabled' : ''}>Au prorata de la valeur actuelle${unvalued ? ` (impossible : ${unvalued} ligne${unvalued > 1 ? 's' : ''} sans valeur)` : ''}</option>
-            <option value="egal" ${unvalued ? 'selected' : ''}>À parts égales par exemplaire</option>
-          </select></div>
+        <fieldset class="choices"><legend>Répartition</legend>
+          <label class="check"><input type="radio" name="how" value="egal" checked> À parts égales par exemplaire</label>
+          <label class="check"><input type="radio" name="how" value="valeur" ${unvalued ? 'disabled' : ''}> Au prorata de la valeur actuelle${unvalued ? ` (impossible : ${unvalued} ligne${unvalued > 1 ? 's' : ''} sans valeur)` : ''}</label>
+        </fieldset>
       </div>
       <div><label for="b-seller">Vendeur (facultatif)</label><input id="b-seller" name="seller" placeholder="ex. Whatnot (dropourien), Vinted, Cadeau"></div>
       ${(() => { const n = items.filter((i) => String(i.notes ?? '').split(';').some(isPurchaseSeg)).length;
