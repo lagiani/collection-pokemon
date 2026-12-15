@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 33;
+const APP_VERSION = 34;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -808,7 +808,10 @@ async function viewBulk() {
         } else if (o.mode === 'free') parts.push('Offert');
         if (o.note) parts.push(o.note);
         const kept = o.replace && (o.seller || o.mode !== 'keep') ? String(i.notes ?? '').split(/\s*;\s*/).filter((x) => x && !isPurchaseSeg(x)).join(' ; ') : i.notes;
-        if (parts.length || kept !== i.notes) upd.notes = [kept, ...parts].filter(Boolean).join(' ; ') || null;
+        // Une note déjà présente n'est pas ajoutée une deuxième fois (lot appliqué plusieurs fois)
+        const have = new Set(String(kept ?? '').split(/\s*;\s*/).map((x) => x.trim()));
+        const fresh = parts.filter((x) => !have.has(x.trim()));
+        if (fresh.length || kept !== i.notes) upd.notes = [kept, ...fresh].filter(Boolean).join(' ; ') || null;
         if (!Object.keys(upd).length) continue;
         const { error } = await netRetry(() => sb.from('items').update(upd).eq('id', i.id));
         if (error) throw error;
