@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 30;
+const APP_VERSION = 31;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -312,12 +312,13 @@ const routes = {
   souhaits: viewWishlist,
   vendeurs: viewSellers,
   acompleter: viewTodo,
+  lot: viewBulk,
 };
 
 async function route(keepScroll = false) {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter'].includes(name) ? '' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter'].includes(name) ? '' : name === 'lot' ? 'catalogue' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
@@ -581,7 +582,8 @@ let todoFilter = '';
 const todoCount = (items) => items.filter((i) => missingOf(i).length).length;
 async function viewTodo() {
   const items = (await loadItems()).filter((i) => !isSold(i));
-  app.innerHTML = `<h2>À compléter</h2><p class="muted small" style="margin-top:0">Ce qui manque à chaque élément : valeur, lien vers Cardmarket ou TCGdex, prix d'achat, image.</p><div id="todo"></div>`;
+  app.innerHTML = `<h2>À compléter</h2><p class="muted small" style="margin-top:0">Ce qui manque à chaque élément : valeur, lien vers Cardmarket ou TCGdex, prix d'achat, image.</p><div class="selrow"><span></span>${selToggle()}</div><div id="todo"></div>`;
+  bindSelToggle();
   showTodo(items);
   hydrateThumbs();
 }
@@ -596,6 +598,7 @@ function showTodo(items) {
   el.innerHTML = `
     <div class="seg sub" id="todofilter">${[['', 'Tout', all.length], ...Object.entries(MISSING).filter(([k]) => counts[k]).map(([k, l]) => [k, l, counts[k]])].map(([k, l, n]) => `<button data-f="${k}" aria-pressed="${todoFilter === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>
     ${itemList(list.map((x) => x.i), (i) => notes.get(i.id))}`;
+  selectable(el, () => list.map((x) => x.i));
   el.querySelector('#todofilter').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -648,6 +651,220 @@ async function hydrateThumbs() {
 }
 
 // ---------------------------------------------------------------------------
+// Sélection multiple (Catalogue, À compléter) et modification par lot
+// ---------------------------------------------------------------------------
+// Montant écrit dans la base (notes) : jamais masqué par le mode discret
+const eurRaw = (n) => Number(n).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+const sel = { on: false, ids: new Set(), back: '#/catalogue' };
+// Branche la sélection sur une liste : visible() rend les lignes affichées (pour « Tout »)
+function selectable(container, visible) {
+  container.classList.toggle('selecting', sel.on);
+  for (const li of container.querySelectorAll('.list li')) {
+    const id = li.querySelector('a[href^="#/item/"]')?.getAttribute('href').slice(7);
+    li.classList.toggle('picked', sel.on && sel.ids.has(id));
+  }
+  if (!container.dataset.sel) {
+    container.dataset.sel = '1';
+    container.addEventListener('click', (e) => {
+      if (!sel.on) return;
+      const a = e.target.closest('a[href^="#/item/"]');
+      if (!a) return;
+      e.preventDefault();
+      const id = a.getAttribute('href').slice(7);
+      if (sel.ids.has(id)) sel.ids.delete(id); else sel.ids.add(id);
+      a.closest('li').classList.toggle('picked', sel.ids.has(id));
+      selBar(visible);
+    });
+  }
+  selBar(visible);
+}
+function selBar(visible) {
+  let bar = document.getElementById('selbar');
+  if (!sel.on) { bar?.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'selbar'; bar.className = 'selbar'; document.body.append(bar); }
+  const n = sel.ids.size;
+  bar.innerHTML = `<span><strong>${n}</strong> sélectionné${n > 1 ? 's' : ''}</span>
+    <button class="link" data-a="all">Tout</button><button class="link" data-a="none">Aucun</button>
+    <button class="primary" data-a="go" ${n ? '' : 'disabled'}>Modifier</button>`;
+  bar.onclick = (e) => {
+    const a = e.target.closest('button')?.dataset.a;
+    if (a === 'all') visible().forEach((i) => sel.ids.add(i.id));
+    if (a === 'none') sel.ids.clear();
+    if (a === 'go') { sel.back = location.hash || '#/catalogue'; location.hash = '#/lot'; return; }
+    rerender();
+  };
+}
+// Bouton « Sélectionner » d'une page de liste
+function selToggle() {
+  return `<button class="secondary small" id="seltoggle" type="button">${sel.on ? 'Terminer la sélection' : 'Sélectionner plusieurs'}</button>`;
+}
+function bindSelToggle() {
+  document.getElementById('seltoggle')?.addEventListener('click', () => {
+    sel.on = !sel.on;
+    if (!sel.on) sel.ids.clear();
+    rerender();
+  });
+}
+window.addEventListener('hashchange', () => {
+  const name = location.hash.replace(/^#\/?/, '').split('/')[0];
+  if (!['catalogue', 'acompleter', 'lot'].includes(name)) { sel.on = false; sel.ids.clear(); document.getElementById('selbar')?.remove(); }
+  else if (name === 'lot') document.getElementById('selbar')?.remove();
+});
+
+// Prix d'achat unitaire de chaque ligne selon le mode choisi ; null : inchangé
+function lotPrices(list, mode, unit, total, how) {
+  if (mode === 'keep') return new Map();
+  if (mode === 'free') return new Map(list.map((i) => [i.id, 0]));
+  if (mode === 'unit') return new Map(list.map((i) => [i.id, round2(unit)]));
+  // Total à répartir : au prorata de la valeur actuelle, ou à parts égales par exemplaire
+  const w = (i) => (how === 'valeur' ? Number(i.current?.value ?? 0) * i.quantity : i.quantity);
+  const sum = list.reduce((s, i) => s + w(i), 0);
+  const out = new Map(list.map((i) => [i.id, sum ? round2((total * w(i)) / sum / i.quantity) : 0]));
+  // Écart d'arrondi : reporté sur une ligne d'un seul exemplaire (la plus chère), pour retomber pile sur le total
+  const gap = round2(total - list.reduce((s, i) => s + out.get(i.id) * i.quantity, 0));
+  const single = list.filter((i) => i.quantity === 1).sort((a, b) => out.get(b.id) - out.get(a.id))[0];
+  if (gap && single && out.get(single.id) + gap >= 0) out.set(single.id, round2(out.get(single.id) + gap));
+  return out;
+}
+// Segments d'achat datés des notes (« Achat : 2026-12-04 Vinted 1× 4,00 € ») : ceux que lit le bilan par vendeur
+const isPurchaseSeg = (seg) => /^\s*(?:(?:Achats?|Ajout)\s*:\s*)?\d{4}-\d{2}-\d{2}\s/i.test(seg);
+
+async function viewBulk() {
+  const items = (await loadItems()).filter((i) => sel.ids.has(i.id));
+  if (!items.length) { app.innerHTML = `<p>Aucune ligne sélectionnée.</p><p><a href="${esc(sel.back)}">← Retour</a></p>`; return; }
+  const unvalued = items.filter((i) => !i.current).length;
+  app.innerHTML = `
+    <p><a href="${esc(sel.back)}" id="back">← Retour à la liste</a></p>
+    <h2>Modifier ${items.length} ligne${items.length > 1 ? 's' : ''}</h2>
+    <p class="muted small" style="margin-top:0">${items.reduce((s, i) => s + i.quantity, 0)} exemplaires. Les champs laissés vides ne changent rien.</p>
+    <form id="bulk" class="stack">
+      <div><label for="b-date">Date d'achat</label><input id="b-date" name="date" type="date"></div>
+      <div><label for="b-mode">Prix d'achat</label>
+        <select id="b-mode" name="mode">
+          <option value="keep">Ne pas changer</option>
+          <option value="unit">Même prix unitaire pour toutes</option>
+          <option value="total">Répartir un montant total (colis, lot, port compris)</option>
+          <option value="free">Offertes (0 €)</option>
+        </select></div>
+      <div id="b-unitbox" hidden><label for="b-unit">Prix unitaire (€)</label><input id="b-unit" name="unit" inputmode="decimal"></div>
+      <div id="b-totalbox" class="stack" hidden>
+        <div><label for="b-total">Montant total payé (€)</label><input id="b-total" name="total" inputmode="decimal" placeholder="ex. 556,84"></div>
+        <div><label for="b-how">Répartition</label>
+          <select id="b-how" name="how">
+            <option value="valeur" ${unvalued ? 'disabled' : ''}>Au prorata de la valeur actuelle${unvalued ? ` (impossible : ${unvalued} ligne${unvalued > 1 ? 's' : ''} sans valeur)` : ''}</option>
+            <option value="egal" ${unvalued ? 'selected' : ''}>À parts égales par exemplaire</option>
+          </select></div>
+      </div>
+      <div><label for="b-seller">Vendeur (facultatif)</label><input id="b-seller" name="seller" placeholder="ex. Whatnot (dropourien), Vinted, Cadeau"></div>
+      ${(() => { const n = items.filter((i) => String(i.notes ?? '').split(';').some(isPurchaseSeg)).length;
+        return n ? `<label class="check"><input type="checkbox" name="replace"> Remplacer les achats déjà notés (${n} ligne${n > 1 ? 's' : ''} en ${n > 1 ? 'ont' : 'a'} déjà) au lieu d'ajouter le nouveau à la suite</label>` : ''; })()}
+      <div><label for="b-note">Note à ajouter (facultatif)</label><input id="b-note" name="note"></div>
+      <p class="small muted" style="margin:0">Le vendeur est ajouté aux notes sous la forme « Achat : date vendeur quantité × prix », lue par le bilan par vendeur. Les frais d'achat déjà saisis ne changent pas : avec un montant total, compte le port dedans.</p>
+      <div id="b-preview"></div>
+      <button class="primary" type="submit">Appliquer</button>
+    </form>`;
+  const form = document.getElementById('bulk');
+  const read = () => {
+    const f = new FormData(form);
+    return { date: f.get('date') || null, mode: f.get('mode'), unit: num(f.get('unit')), total: num(f.get('total')), how: f.get('how'),
+      seller: f.get('seller').trim(), note: f.get('note').trim(), replace: f.get('replace') === 'on' };
+  };
+  const preview = () => {
+    const o = read();
+    document.getElementById('b-unitbox').hidden = o.mode !== 'unit';
+    document.getElementById('b-totalbox').hidden = o.mode !== 'total';
+    const ok = o.mode === 'unit' ? o.unit >= 0 : o.mode === 'total' ? o.total >= 0 : true;
+    const prices = ok ? lotPrices(items, o.mode, o.unit, o.total, o.how) : new Map();
+    const sum = [...prices].reduce((s, [id, p]) => s + p * items.find((i) => i.id === id).quantity, 0);
+    document.getElementById('b-preview').innerHTML = `<table class="simple"><thead><tr><th>Ligne</th><th class="num">Prix unitaire</th></tr></thead><tbody>
+      ${items.map((i) => `<tr><td>${flag(i.language)} ${esc(i.name)}${i.quantity > 1 ? ` ×${i.quantity}` : ''}<br><span class="sub muted">${esc(describe(i))}</span></td>
+        <td class="num">${prices.has(i.id) ? `<strong>${eur(prices.get(i.id))}</strong>` : i.purchase_price != null ? `${eur(i.purchase_price)} <span class="muted">(inchangé)</span>` : '<span class="muted">—</span>'}</td></tr>`).join('')}
+      </tbody></table>${o.mode === 'total' && ok ? `<p class="small muted">Total réparti : ${eur(sum)}${Math.abs(sum - o.total) >= 0.01 ? ` (écart d'arrondi : ${eur(sum - o.total)})` : ''}</p>` : ''}`;
+  };
+  form.addEventListener('input', preview);
+  form.addEventListener('change', preview);
+  preview();
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const o = read();
+    if (o.mode === 'unit' && !(o.unit >= 0)) return toast('Prix unitaire : un montant positif');
+    if (o.mode === 'total' && !(o.total >= 0)) return toast('Montant total : un montant positif');
+    if (!o.date && o.mode === 'keep' && !o.seller && !o.note) return toast('Rien à modifier');
+    if (!confirm(`Modifier ${items.length} ligne${items.length > 1 ? 's' : ''} ?`)) return;
+    const btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    const prices = lotPrices(items, o.mode, o.unit, o.total, o.how);
+    let done = 0;
+    try {
+      for (const i of items) {
+        const upd = {};
+        if (o.date) upd.purchase_date = o.date;
+        if (prices.has(i.id)) upd.purchase_price = prices.get(i.id);
+        const parts = [];
+        const d = o.date ?? i.purchase_date;
+        if (o.seller) {
+          const p = upd.purchase_price ?? i.purchase_price;
+          const amount = o.mode === 'free' ? 'offert' : p != null ? `${i.quantity}× ${eurRaw(p)}` : '';
+          parts.push(d ? `Achat : ${d} ${o.seller} ${amount}`.trim() : `Vendeur : ${o.seller}`);
+        } else if (o.mode === 'free') parts.push('Offert');
+        if (o.note) parts.push(o.note);
+        const kept = o.replace && (o.seller || o.mode !== 'keep') ? String(i.notes ?? '').split(/\s*;\s*/).filter((x) => x && !isPurchaseSeg(x)).join(' ; ') : i.notes;
+        if (parts.length || kept !== i.notes) upd.notes = [kept, ...parts].filter(Boolean).join(' ; ') || null;
+        if (!Object.keys(upd).length) continue;
+        const { error } = await netRetry(() => sb.from('items').update(upd).eq('id', i.id));
+        if (error) throw error;
+        done++;
+      }
+      invalidate();
+      sel.on = false;
+      sel.ids.clear();
+      toast(`${done} ligne${done > 1 ? 's' : ''} modifiée${done > 1 ? 's' : ''}`);
+      location.hash = sel.back;
+    } catch (err) {
+      invalidate();
+      toast(`Erreur après ${done} ligne${done > 1 ? 's' : ''} modifiée${done > 1 ? 's' : ''} : ${err.message ?? err}`, 6000);
+      btn.disabled = false;
+    }
+  });
+}
+
+// Fusion : la ligne gardée reçoit la quantité, le prix moyen, les frais, les notes et les liens manquants
+// de l'autre ligne, puis l'autre ligne est supprimée (son historique de prix complète celui de la ligne gardée).
+async function mergeLines(keep, other) {
+  const q = keep.quantity + other.quantity;
+  const upd = { quantity: q };
+  upd.purchase_price = keep.purchase_price != null && other.purchase_price != null
+    ? round2((Number(keep.purchase_price) * keep.quantity + Number(other.purchase_price) * other.quantity) / q) : null;
+  if (keep.purchase_fees != null || other.purchase_fees != null) upd.purchase_fees = round2(Number(keep.purchase_fees ?? 0) + Number(other.purchase_fees ?? 0));
+  const dates = [keep.purchase_date, other.purchase_date].filter(Boolean).sort();
+  upd.purchase_date = dates[0] ?? null;
+  const trace = `Fusion du ${today()} : ${keep.quantity} × ${keep.purchase_price != null ? eurRaw(keep.purchase_price) : 'prix inconnu'} + ${other.quantity} × ${other.purchase_price != null ? eurRaw(other.purchase_price) : 'prix inconnu'} (« ${other.name} »)`;
+  upd.notes = [keep.notes, other.notes, trace].filter(Boolean).join(' ; ');
+  for (const k of ['tcgdex_id', 'cardmarket_id', 'tcgplayer_id', 'image_url', 'photo_path', 'set_name', 'card_number', 'product_type']) {
+    if (keep[k] == null && other[k] != null) upd[k] = other[k];
+  }
+  const { data: hist, error: e1 } = await sb.from('price_history').select('date,value,low,avg30,source,sales').eq('item_id', other.id);
+  if (e1) throw e1;
+  if (hist.length) {
+    const { error } = await sb.from('price_history').upsert(hist.map((h) => ({ ...h, item_id: keep.id })), { onConflict: 'item_id,date,source', ignoreDuplicates: true });
+    if (error) throw error;
+  }
+  const { error: e2 } = await sb.from('items').update(upd).eq('id', keep.id);
+  if (e2) throw e2;
+  const { error: e3 } = await sb.from('items').delete().eq('id', other.id);
+  if (e3) throw e3;
+  if (other.photo_path && upd.photo_path !== other.photo_path) await sb.storage.from('photos').remove([other.photo_path]).catch(() => {});
+}
+// Lignes proposées pour une fusion : même catégorie, non vendues ; même référence d'abord, puis même nom
+function mergeCandidates(i, items) {
+  const ref = (x) => x.tcgdex_id || (x.cardmarket_id ? `cm${x.cardmarket_id}` : null) || (x.tcgplayer_id ? `tp${x.tcgplayer_id}` : null);
+  const score = (x) => (ref(i) && ref(x) === ref(i) ? 0 : norm(x.name) === norm(i.name) ? 1 : 2);
+  return items.filter((x) => x.id !== i.id && x.category === i.category && !isSold(x))
+    .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name, 'fr'))
+    .map((x) => ({ x, same: score(x) < 2 }));
+}
+
+// ---------------------------------------------------------------------------
 // Catalogue
 // ---------------------------------------------------------------------------
 const catState = { q: '', cat: '', sub: '', sort: 'valeur' };
@@ -674,8 +891,9 @@ async function viewCatalogue(filter) {
       <option value="recent">Ajouts récents</option>
       <option value="extension">Extension</option>
     </select>
-    <p class="muted small" id="count"></p>
+    <div class="selrow"><p class="muted small" id="count"></p>${selToggle()}</div>
     <div id="results"></div>`;
+  bindSelToggle();
   document.getElementById('sort').value = catState.sort;
 
   // Ligne des sous-catégories, avec le nombre de lignes de chacune (hors vendus)
@@ -726,6 +944,7 @@ async function viewCatalogue(filter) {
         ? `${lines} · ${eur(list.reduce((s, i) => s + proceedsOf(i), 0))} de ventes nettes`
         : `${lines} · ${eur(sum)}`;
     document.getElementById('results').innerHTML = list.length ? itemList(list) : '<p class="muted">Aucun élément.</p>';
+    selectable(document.getElementById('results'), () => list);
     hydrateThumbs();
   };
   document.getElementById('q').addEventListener('input', (e) => { catState.q = e.target.value; render(); });
@@ -1494,6 +1713,21 @@ async function viewItem(id) {
         <button class="primary" type="submit">Scinder</button>
       </form>
     </details>`}
+    ${isSold(i) ? '' : (() => {
+      const cands = mergeCandidates(i, items);
+      return cands.length ? `<details class="card" style="margin-top:20px" id="mergebox">
+      <summary><strong>Fusionner avec une autre ligne</strong></summary>
+      <form id="merge" class="stack" style="margin-top:10px">
+        <p class="small muted" style="margin:0">Pour un même produit saisi deux fois. Cette ligne-ci est gardée : elle reçoit la quantité de l'autre, le prix d'achat moyen, les frais, les notes, et les liens ou l'image qui lui manquent. L'autre ligne est supprimée ; son historique de prix complète celui-ci.</p>
+        <div><label for="mg-other">Ligne à fusionner dans celle-ci</label>
+          <select id="mg-other" name="other" required><option value="">—</option>
+            ${cands.some((c) => c.same) ? `<optgroup label="Même produit">${cands.filter((c) => c.same).map(({ x }) => `<option value="${x.id}">${esc(x.name)} · ${esc(x.language ?? 'FR')}${x.variant && x.variant !== 'normal' ? ` · ${esc(VARIANTS[x.variant] ?? x.variant)}` : ''} · ×${x.quantity}${x.purchase_date ? ` · ${frDate(x.purchase_date)}` : ''}</option>`).join('')}</optgroup>` : ''}
+            <optgroup label="Autres lignes (${esc(CATEGORIES[i.category])})">${cands.filter((c) => !c.same).map(({ x }) => `<option value="${x.id}">${esc(x.name)}${x.set_name ? ` · ${esc(x.set_name)}` : ''} · ×${x.quantity}</option>`).join('')}</optgroup>
+          </select></div>
+        <button class="primary" type="submit">Fusionner</button>
+      </form>
+    </details>` : '';
+    })()}
     ${isSold(i) ? '' : `<details class="card" style="margin-top:20px" id="sellbox">
       <summary><strong>Marquer comme vendu</strong></summary>
       <form id="sell" class="stack" style="margin-top:10px">
@@ -1559,6 +1793,28 @@ async function viewItem(id) {
     viewItem(id);
   });
   document.getElementById('link')?.addEventListener('click', () => { linkIntent = true; location.hash = `#/modifier/${id}`; });
+  document.getElementById('merge')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const other = items.find((x) => x.id === new FormData(e.target).get('other'));
+    if (!other) return toast('Choisis la ligne à fusionner');
+    const warn = [other.language !== i.language ? `langue différente (${other.language ?? 'FR'} / ${i.language ?? 'FR'})` : null,
+      (other.variant ?? null) !== (i.variant ?? null) ? 'variante différente' : null,
+      (other.tcgdex_id && i.tcgdex_id && other.tcgdex_id !== i.tcgdex_id) || (other.cardmarket_id && i.cardmarket_id && other.cardmarket_id !== i.cardmarket_id) ? 'référence différente' : null].filter(Boolean);
+    if (!confirm(`Fusionner « ${other.name} » (×${other.quantity}) dans cette ligne ?${warn.length ? `\n\nAttention : ${warn.join(', ')}.` : ''}\n\nLa ligne « ${other.name} » sera supprimée.`)) return;
+    const btn = e.target.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      await mergeLines(i, other);
+      invalidate();
+      historyCache = null;
+      toast(`Fusionné : ${i.quantity + other.quantity} exemplaires`);
+      viewItem(id);
+    } catch (err) {
+      invalidate();
+      toast('Erreur : ' + (err.message ?? err), 5000);
+      btn.disabled = false;
+    }
+  });
   document.getElementById('split')?.addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type=submit]');
@@ -2179,7 +2435,7 @@ function mergedFields(i, add) {
   upd.purchase_price = i.purchase_price != null && add.purchase_price != null
     ? round2((Number(i.purchase_price) * i.quantity + Number(add.purchase_price) * add.quantity) / q) : null;
   if (i.purchase_fees != null || add.purchase_fees != null) upd.purchase_fees = round2(Number(i.purchase_fees ?? 0) + Number(add.purchase_fees ?? 0));
-  const note = add.notes || `Ajout : ${[add.purchase_date, `${add.quantity} × ${add.purchase_price != null ? eur(add.purchase_price) : 'prix inconnu'}`].filter(Boolean).join(' ')}`;
+  const note = add.notes || `Ajout : ${[add.purchase_date, `${add.quantity} × ${add.purchase_price != null ? eurRaw(add.purchase_price) : 'prix inconnu'}`].filter(Boolean).join(' ')}`;
   upd.notes = i.notes ? `${i.notes} ; ${note}` : note;
   const dates = [i.purchase_date, add.purchase_date].filter(Boolean).sort();
   if (dates.length) upd.purchase_date = dates[0];

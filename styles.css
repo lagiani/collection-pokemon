@@ -236,3 +236,21 @@ html.discret .eye .shut { display: block; }
 html.discret .eye { color: var(--accent, #6b8cff); }
 /* Champs de prix des formulaires masqués tant qu'ils n'ont pas le focus */
 html.discret input[name*="price"]:not(:focus), html.discret input[name*="fees"]:not(:focus), html.discret input[name="value"]:not(:focus) { color: transparent; text-shadow: 0 0 9px var(--ink); }
+
+/* Sélection multiple et modification par lot */
+.selrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0; }
+.selrow p { margin: 0; }
+button.small { padding: 6px 12px; font-size: .85rem; width: auto; }
+.selecting .list li a { grid-template-columns: 22px 48px 1fr auto; }
+.selecting .list li a::before { content: ''; width: 18px; height: 18px; border: 2px solid var(--ink-2); border-radius: 5px; }
+.selecting .list li.picked a { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.selecting .list li.picked a::before { background: var(--accent); border-color: var(--accent); box-shadow: inset 0 0 0 3px var(--surface); }
+.selbar {
+  position: fixed; left: 8px; right: 8px; bottom: calc(66px + env(safe-area-inset-bottom)); z-index: 6;
+  display: flex; align-items: center; gap: 14px; padding: 10px 12px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.25);
+}
+.selbar span { flex: 1; }
+.selbar .primary { width: auto; padding: 8px 16px; }
+label.check { display: flex; gap: 10px; align-items: flex-start; font-size: .9rem; }
+label.check input { width: auto; margin-top: 3px; }
