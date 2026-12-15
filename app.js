@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 36;
+const APP_VERSION = 37;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -253,7 +253,12 @@ async function searchCards(query) {
 // Catalogue Cardmarket du scellé (data/scelle.json, mis à jour chaque jour)
 // ---------------------------------------------------------------------------
 // Libellés d'extension harmonisés : nom TCGdex → libellé utilisé dans la collection
-const SET_LABELS = { 'Collection Classique 30ᵉ Anniversaire': '30ᵉ Anniversaire — Collection Classique' };
+const SET_LABELS = {
+  'Collection Classique 30ᵉ Anniversaire': '30ᵉ Anniversaire — Collection Classique',
+  'MEP Black Star Promos': 'Promo MEP',
+  'SVP Black Star Promos': 'Promo SVP',
+  'Majesté Des Dragons': 'Majesté des Dragons',
+};
 const setLabel = (n) => (n ? SET_LABELS[n] ?? n : n);
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 let sealedCatalog = null;
