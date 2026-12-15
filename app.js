@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 32;
+const APP_VERSION = 33;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -738,7 +738,7 @@ async function viewBulk() {
     <h2>Modifier ${items.length} ligne${items.length > 1 ? 's' : ''}</h2>
     <p class="muted small" style="margin-top:0">${items.reduce((s, i) => s + i.quantity, 0)} exemplaires. Les champs laissés vides ne changent rien.</p>
     <form id="bulk" class="stack">
-      <div><label for="b-date">Date d'achat</label><input id="b-date" name="date" type="date"></div>
+      <div><label for="b-date">Date d'achat</label><input id="b-date" name="date" type="date"><div id="b-datetxt" class="small"></div></div>
       <fieldset class="choices"><legend>Prix d'achat</legend>
         ${[['keep', 'Ne pas changer'], ['unit', 'Même prix unitaire pour toutes'], ['total', 'Répartir un montant total (colis, lot, port compris)'], ['free', 'Offertes (0 €)']]
           .map(([v, l], k) => `<label class="check"><input type="radio" name="mode" value="${v}" ${k ? '' : 'checked'}> ${l}</label>`).join('')}
@@ -767,6 +767,8 @@ async function viewBulk() {
   };
   const preview = () => {
     const o = read();
+    // Date écrite en toutes lettres : le calendrier du téléphone s'ouvre sur le mois en cours, facile de valider le mauvais mois
+    document.getElementById('b-datetxt').innerHTML = o.date ? `Date appliquée : <strong>${esc(new Date(o.date + 'T00:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</strong>` : '';
     document.getElementById('b-unitbox').hidden = o.mode !== 'unit';
     document.getElementById('b-totalbox').hidden = o.mode !== 'total';
     const ok = o.mode === 'unit' ? o.unit >= 0 : o.mode === 'total' ? o.total >= 0 : true;
@@ -786,7 +788,8 @@ async function viewBulk() {
     if (o.mode === 'unit' && !(o.unit >= 0)) return toast('Prix unitaire : un montant positif');
     if (o.mode === 'total' && !(o.total >= 0)) return toast('Montant total : un montant positif');
     if (!o.date && o.mode === 'keep' && !o.seller && !o.note) return toast('Rien à modifier');
-    if (!confirm(`Modifier ${items.length} ligne${items.length > 1 ? 's' : ''} ?`)) return;
+    const dTxt = o.date ? `\nDate d'achat : ${new Date(o.date + 'T00:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })}` : '';
+    if (!confirm(`Modifier ${items.length} ligne${items.length > 1 ? 's' : ''} ?${dTxt}`)) return;
     const btn = form.querySelector('button[type=submit]');
     btn.disabled = true;
     const prices = lotPrices(items, o.mode, o.unit, o.total, o.how);
