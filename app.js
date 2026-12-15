@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 34;
+const APP_VERSION = 35;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -252,6 +252,9 @@ async function searchCards(query) {
 // ---------------------------------------------------------------------------
 // Catalogue Cardmarket du scellé (data/scelle.json, mis à jour chaque jour)
 // ---------------------------------------------------------------------------
+// Libellés d'extension harmonisés : nom TCGdex → libellé utilisé dans la collection
+const SET_LABELS = { 'Collection Classique 30ᵉ Anniversaire': '30ᵉ Anniversaire — Collection Classique' };
+const setLabel = (n) => (n ? SET_LABELS[n] ?? n : n);
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 let sealedCatalog = null;
 async function getSealedCatalog() {
@@ -1369,7 +1372,7 @@ async function showItemForm(body, item, card = null) {
   const variantList = variants.length ? variants : Object.keys(VARIANTS);
   const defaults = {
     name: card?.name ?? item.name ?? '',
-    set_name: card?.set?.name ?? item.set_name ?? '',
+    set_name: setLabel(card?.set?.name) ?? item.set_name ?? '',
     card_number: card ? `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}` : item.card_number ?? '',
     variant: item.variant && variantList.includes(item.variant) ? item.variant : variantList.includes('normal') ? 'normal' : variantList[0],
     image_url: card?.image ?? item.image_url ?? null,
@@ -2131,7 +2134,7 @@ async function viewWishlist() {
           e.preventDefault();
           const f = new FormData(e.target);
           try {
-            save({ kind: 'carte', name: card.name, tcgdex_id: card.id, variant: f.get('variant') || null, set_name: card.set?.name ?? null,
+            save({ kind: 'carte', name: card.name, tcgdex_id: card.id, variant: f.get('variant') || null, set_name: setLabel(card.set?.name) ?? null,
               card_number: `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}`, image_url: card.image ?? null, ...common(f) });
           } catch (err) { toast('Erreur : ' + err.message); }
         });
@@ -2489,7 +2492,7 @@ async function importRow(r) {
     category,
     name: r.nom || card?.name || product?.fr,
     tcgdex_id: card?.id ?? null,
-    set_name: r.extension || card?.set?.name || product?.set || null,
+    set_name: r.extension || setLabel(card?.set?.name) || product?.set || null,
     card_number: r.numero || (card ? `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}` : null),
     variant: r.variante || (card ? (card.variants?.normal ? 'normal' : Object.keys(card.variants ?? {}).find((k) => card.variants[k]) ?? null) : null),
     language: r.langue || 'FR',
