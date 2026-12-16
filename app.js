@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 38;
+const APP_VERSION = 39;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1244,7 +1244,7 @@ async function viewSet(key) {
           ].filter(Boolean))];
           const img = urls.length ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" onerror="imgNext(this)" data-alt="${esc(urls.slice(1).join(' '))}" src="${esc(urls[0])}">` : '<div class="noimg">Pas d\'image</div>';
           const cap = `<div class="cap">${esc(c.localId)} · ${esc(c.name)}${variant ? ` <span class="muted">(${VARIANT_SHORT[variant]})</span>` : ''}${details ? `<br><strong>${price != null ? eur(price) : 'sans prix'}</strong>` : ''}</div>`;
-          return tab === 'have' ? `<a href="#/item/${st.mine.get(c.id).itemId}">${img}${cap}</a>` : `<div class="missing">${img}${cap}</div>`;
+          return tab === 'have' ? `<a href="#/item/${st.mine.get(c.id).itemId}">${img}${cap}</a>` : `<a class="missing" href="#/ajouter/${encodeURIComponent(c.id + (variant ? '|' + variant : ''))}" title="Ajouter cette carte">${img}${cap}</a>`;
         }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Rien d\'acquis pour l\'instant.' : 'Rien ne manque : complet !'}</p>`}`;
     }).join('');
   };
@@ -1302,7 +1302,8 @@ function duplicates(items) {
 // ---------------------------------------------------------------------------
 // Ajout
 // ---------------------------------------------------------------------------
-async function viewAdd() {
+// arg (depuis un set) : « idTCGdex|variante » pour ouvrir directement le formulaire de cette carte
+async function viewAdd(arg) {
   app.innerHTML = `
     <h2>Ajouter</h2>
     <div class="seg" id="addcat">
@@ -1316,7 +1317,13 @@ async function viewAdd() {
     document.querySelectorAll('#addcat button').forEach((b) => b.setAttribute('aria-pressed', b === e.target));
     show(e.target.dataset.cat);
   });
-  show('carte');
+  if (!arg) return show('carte');
+  const [id, variant] = arg.split('|');
+  body.innerHTML = '<p class="muted small">Chargement de la fiche…</p>';
+  const card = await fetchCard(id).catch(() => null);
+  if (!card) return show('carte');
+  await showItemForm(body, { category: 'carte', variant: variant || undefined }, card);
+  body.insertAdjacentHTML('afterbegin', '<p><a href="javascript:history.back()">← Retour au set</a></p>');
 }
 
 function showCardSearch(body, category, base = null, onPick = null) {
