@@ -55,3 +55,17 @@ fs.mkdirSync(dir, { recursive: true });
 const file = path.join(dir, `collection-${new Date().toISOString().slice(0, 10)}.pkbk`);
 fs.writeFileSync(file, Buffer.concat([Buffer.from('PKBK1'), salt, iv, data]));
 console.log(`Sauvegarde chiffrée : ${items.length} éléments, ${history.length} prix (${Math.round(fs.statSync(file).size / 1024)} Ko).`);
+
+// Contrôle : on relit le fichier écrit comme le fera la restauration (déchiffrement, décompression, lecture)
+// et on vérifie qu'il contient exactement ce qui vient d'être exporté.
+const buf = fs.readFileSync(file);
+if (buf.subarray(0, 5).toString() !== 'PKBK1') throw new Error('contrôle : en-tête PKBK1 absent');
+const key2 = crypto.pbkdf2Sync(PASSWORD, buf.subarray(5, 21), 600000, 32, 'sha256');
+const decipher = crypto.createDecipheriv('aes-256-gcm', key2, buf.subarray(21, 33));
+decipher.setAuthTag(buf.subarray(buf.length - 16));
+const back = JSON.parse(zlib.gunzipSync(Buffer.concat([decipher.update(buf.subarray(33, buf.length - 16)), decipher.final()])).toString());
+const ids = (rows) => rows.map((r) => r.id).sort().join(',');
+if (ids(back.items) !== ids(items) || ids(back.history) !== ids(history) || (wishlist && ids(back.wishlist ?? []) !== ids(wishlist))) {
+  throw new Error('contrôle : le contenu relu ne correspond pas à l\'export');
+}
+console.log(`Contrôle de relecture réussi : ${back.items.length} éléments et ${back.history.length} prix retrouvés après déchiffrement.`);
