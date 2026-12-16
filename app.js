@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 40;
+const APP_VERSION = 41;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1383,20 +1383,21 @@ async function showItemForm(body, item, card = null) {
   const tcgId = card?.id ?? item.tcgdex_id ?? null;
   const variants = card ? Object.entries(card.variants ?? {}).filter(([, ok]) => ok).map(([k]) => k) : [];
   const variantList = variants.length ? variants : Object.keys(VARIANTS);
+  const tpImg = card ? tcgplayerImage((card.variants_detailed ?? []).find((v) => v.thirdParty?.tcgplayer)?.thirdParty.tcgplayer) : null;
   const defaults = {
     name: card?.name ?? item.name ?? '',
     set_name: setLabel(card?.set?.name) ?? item.set_name ?? '',
     card_number: card ? `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}` : item.card_number ?? '',
     variant: item.variant && variantList.includes(item.variant) ? item.variant : variantList.includes('normal') ? 'normal' : variantList[0],
     // Sans image TCGdex (Collection Classique, promos récentes…) : image TCGplayer de la fiche
-    image_url: card?.image ?? (card ? tcgplayerImage((card.variants_detailed ?? []).find((v) => v.thirdParty?.tcgplayer)?.thirdParty.tcgplayer) : null) ?? item.image_url ?? null,
+    image_url: card?.image ?? (card ? tpImg : null) ?? item.image_url ?? null,
   };
   const autoPriced = cat === 'carte' && tcgId;
   const imgSrc = defaults.image_url ? imgUrl(defaults.image_url, 'high') : await photoUrl(item.photo_path);
 
   body.innerHTML = `
     <form id="itemform" class="stack">
-      ${imgSrc ? `<img class="big" referrerpolicy="no-referrer" onerror="this.remove()" alt="${esc(defaults.name)}" src="${esc(imgSrc)}">`
+      ${imgSrc ? `<img class="big" referrerpolicy="no-referrer" alt="${esc(defaults.name)}" src="${esc(imgSrc)}">`
         : card ? '<div class="bignoimg">Pas d\'image officielle</div>' : ''}
       ${card ? `<div class="notice">Vérifie que c'est bien ta carte : <strong>${esc(card.name)}</strong>, ${esc(card.set?.name)} ${esc(defaults.card_number)}${card.rarity ? ` · ${esc(card.rarity)}` : ''}.</div>` : ''}
       ${editing && cat !== 'scelle' ? `<div class="card small">${tcgId ? `Carte TCGdex : <strong>${esc(tcgId)}</strong>` : '<span class="muted">Pas reliée à une carte TCGdex : pas d\'image ni de prix Cardmarket automatiques.</span>'}
@@ -1454,6 +1455,13 @@ async function showItemForm(body, item, card = null) {
     </form>`;
 
   const form = document.getElementById('itemform');
+  // Image TCGdex annoncée mais absente de leur serveur (ex. Mew RGB) : image TCGplayer, enregistrée à sa place
+  form.querySelector('img.big')?.addEventListener('error', (e) => {
+    if (card && tpImg && defaults.image_url !== tpImg && isTcgdexImage(defaults.image_url)) {
+      defaults.image_url = tpImg;
+      e.target.src = tpImg;
+    } else e.target.remove();
+  });
   let livePrice = null;
   if (autoPriced) {
     const preview = document.getElementById('pricepreview');
