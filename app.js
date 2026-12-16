@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 39;
+const APP_VERSION = 40;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1388,7 +1388,8 @@ async function showItemForm(body, item, card = null) {
     set_name: setLabel(card?.set?.name) ?? item.set_name ?? '',
     card_number: card ? `${card.localId}${card.set?.cardCount?.official ? '/' + card.set.cardCount.official : ''}` : item.card_number ?? '',
     variant: item.variant && variantList.includes(item.variant) ? item.variant : variantList.includes('normal') ? 'normal' : variantList[0],
-    image_url: card?.image ?? item.image_url ?? null,
+    // Sans image TCGdex (Collection Classique, promos récentes…) : image TCGplayer de la fiche
+    image_url: card?.image ?? (card ? tcgplayerImage((card.variants_detailed ?? []).find((v) => v.thirdParty?.tcgplayer)?.thirdParty.tcgplayer) : null) ?? item.image_url ?? null,
   };
   const autoPriced = cat === 'carte' && tcgId;
   const imgSrc = defaults.image_url ? imgUrl(defaults.image_url, 'high') : await photoUrl(item.photo_path);
