@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 44;
+const APP_VERSION = 45;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -305,6 +305,10 @@ const isSold = (i) => !!i.sold_date;
 // Scellé ouvert : sort de la collection comme un objet vendu, sans montant de vente
 const isOpened = (i) => !!i.opened_date;
 const isOut = (i) => isSold(i) || isOpened(i);
+// Bilan d'une ouverture : cartes tirées de ce produit (opened_from), valeur actuelle ou montant de vente
+const pullsOf = (o, items) => items.filter((x) => x.opened_from === o.id);
+const pullValue = (x) => (isSold(x) ? proceedsOf(x) : x.current ? Number(x.current.value) * x.quantity : 0);
+const openingLabel = (o) => `${o.name} — ouvert le ${frDate(o.opened_date)}${o.quantity > 1 ? ` (${o.quantity})` : ''}`;
 const proceedsOf = (i) => Number(i.sold_price ?? 0) * i.quantity - Number(i.sold_fees ?? 0);
 const sealedPrice = (p) => (p?.price ? { value: p.price, low: p.low ?? null, avg30: null } : null);
 const SOURCE_LABEL = { tcgdex: 'Cardmarket', cardmarket: 'Cardmarket', psa: 'Ventes PSA (eBay US)', manuel: 'Manuel' };
@@ -427,6 +431,9 @@ async function viewDashboard() {
       if (costOf(i) != null) { cost += costOf(i); costCovered += v; }
     } else unvalued++;
   }
+  // Produits ouverts : leur coût reste payé (les cartes tirées, à 0 €, en sont la contrepartie)
+  const openedCost = everything.filter((i) => isOpened(i) && costOf(i) != null).reduce((s, i) => s + costOf(i), 0);
+  cost += openedCost;
   const gain = costCovered - cost;
   const stale = items.filter((i) => i.current && staleNote(i)).sort((a, b) => (a.current?.date ?? '') .localeCompare(b.current?.date ?? ''));
   const top = items.filter((i) => i.current).sort((a, b) => b.current.value * b.quantity - a.current.value * a.quantity).slice(0, 5);
@@ -443,7 +450,7 @@ async function viewDashboard() {
       </div>
     </section>
     <div class="tiles mini" style="grid-template-columns:repeat(${sold.length ? 4 : 3}, 1fr)">
-      <a class="tile" href="#/vendeurs" title="Plus-value latente sur les éléments dont tu as saisi le prix d'achat, frais inclus ; détail par vendeur">
+      <a class="tile" href="#/vendeurs" title="Plus-value latente sur les éléments dont tu as saisi le prix d'achat, frais inclus, coût des produits scellés ouverts compris ; détail par vendeur">
         <div class="label">Plus-value ›</div>
         <div class="val ${cost > 0 ? (gain >= 0 ? 'up' : 'down') : ''}">${cost > 0 ? signed0(gain) : '—'}</div>
         <div class="sub">${cost > 0 ? `payé ${eur0(cost)}` : 'aucun prix d\'achat'}</div></a>
@@ -959,7 +966,10 @@ async function viewCatalogue(filter) {
       : catState.cat === 'vendus'
         ? `${lines} · ${eur(list.reduce((s, i) => s + proceedsOf(i), 0))} de ventes nettes`
         : catState.cat === 'ouverts'
-          ? `${lines} · ${eur(list.reduce((s, i) => s + (costOf(i) ?? 0), 0))} de coût d'achat`
+          ? (() => {
+            const c = list.reduce((s, i) => s + (costOf(i) ?? 0), 0), v = list.reduce((s, o) => s + pullsOf(o, items).reduce((t, x) => t + pullValue(x), 0), 0);
+            return `${lines} · coût ${eur(c)} · cartes tirées ${eur(v)} · bilan ${v - c >= 0 ? '+' : ''}${eur(v - c)}`;
+          })()
           : `${lines} · ${eur(sum)}`;
     document.getElementById('results').innerHTML = list.length ? itemList(list) : '<p class="muted">Aucun élément.</p>';
     selectable(document.getElementById('results'), () => list);
@@ -1325,6 +1335,12 @@ async function viewAdd(arg) {
     show(e.target.dataset.cat);
   });
   if (!arg) return show('carte');
+  if (arg.startsWith('tire:')) {
+    const from = arg.slice(5);
+    body.insertAdjacentHTML('beforebegin', '<p class="small muted" id="tirenote">Carte tirée du produit ouvert : cherche-la ci-dessous.</p>');
+    const form = (card) => { document.getElementById('tirenote')?.remove(); return showItemForm(body, { category: 'carte', opened_from: from }, card); };
+    return showCardSearch(body, 'carte', null, form);
+  }
   const [id, variant] = arg.split('|');
   body.innerHTML = '<p class="muted small">Chargement de la fiche…</p>';
   const card = await fetchCard(id).catch(() => null);
@@ -1390,6 +1406,8 @@ async function showItemForm(body, item, card = null) {
   const tcgId = card?.id ?? item.tcgdex_id ?? null;
   const variants = card ? Object.entries(card.variants ?? {}).filter(([, ok]) => ok).map(([k]) => k) : [];
   const variantList = variants.length ? variants : Object.keys(VARIANTS);
+  const openings = cat === 'scelle' ? [] : (await loadItems().catch(() => [])).filter((x) => x.category === 'scelle' && isOpened(x))
+    .sort((a, b) => b.opened_date.localeCompare(a.opened_date) || a.name.localeCompare(b.name, 'fr'));
   const tpImg = card ? tcgplayerImage((card.variants_detailed ?? []).find((v) => v.thirdParty?.tcgplayer)?.thirdParty.tcgplayer) : null;
   const defaults = {
     name: card?.name ?? item.name ?? '',
@@ -1441,7 +1459,7 @@ async function showItemForm(body, item, card = null) {
         <div><label for="f-qty">Quantité</label><input id="f-qty" name="quantity" type="number" min="1" step="1" value="${item.quantity ?? 1}"></div>
       </div>
       <div class="row2">
-        <div><label for="f-pp">Prix d'achat unitaire (€)</label><input id="f-pp" name="purchase_price" inputmode="decimal" value="${item.purchase_price ?? ''}"></div>
+        <div><label for="f-pp">Prix d'achat unitaire (€)</label><input id="f-pp" name="purchase_price" inputmode="decimal" value="${item.purchase_price ?? (item.opened_from && !editing ? 0 : '')}"></div>
         <div><label for="f-pd">Date d'achat</label><input id="f-pd" name="purchase_date" type="date" value="${item.purchase_date ?? ''}"></div>
       </div>
       <div><label for="f-fees">Frais d'achat pour toute la ligne (€, facultatif)</label><input id="f-fees" name="purchase_fees" inputmode="decimal" placeholder="Port, commission…" value="${item.purchase_fees != null ? esc(String(item.purchase_fees).replace('.', ',')) : ''}"></div>
@@ -1456,6 +1474,9 @@ async function showItemForm(body, item, card = null) {
         <input id="f-img" name="image_custom" type="url" inputmode="url" autocomplete="off" value="${esc(isAutoImage(item.image_url) ? '' : item.image_url ?? '')}" placeholder="https://…">
         <p class="small muted" style="margin:4px 0 0">Sur un site, appui long sur l'image du produit, « Copier l'adresse de l'image », puis colle-la ici. Elle remplace l'image officielle ; laisse vide pour garder celle-ci.</p>
         <div id="imgprev" class="small"></div></div>
+      ${cat !== 'scelle' && (openings.length || item.opened_from) ? `<div><label for="f-from">Tirée de (produit scellé ouvert)</label>
+        <select id="f-from" name="opened_from"><option value="">— Achetée à l'unité —</option>${openings.map((o) => `<option value="${o.id}"${o.id === item.opened_from ? ' selected' : ''}>${esc(openingLabel(o))}</option>`).join('')}</select>
+        <p class="small muted" style="margin:4px 0 0">Carte tirée d'un booster ou d'un coffret : laisse le prix d'achat à 0 €, son coût est celui du produit ouvert (voir son bilan d'ouverture).</p></div>` : ''}
       <div><label for="f-notes">Notes</label><textarea id="f-notes" name="notes" rows="2">${esc(item.notes ?? '')}</textarea></div>
       <button class="primary" type="submit">${editing ? 'Enregistrer les modifications' : 'Ajouter à ma collection'}</button>
       ${editing ? `<button class="secondary" type="button" id="cancel">Annuler</button>` : ''}
@@ -1612,12 +1633,16 @@ async function showItemForm(body, item, card = null) {
         if (!row.image_url || /tcgplayer-cdn/.test(row.image_url)) row.image_url = tcgplayerImage(row.tcgplayer_id);
       }
       if (customImg) row.image_url = customImg;
+      // Colonne ajoutée par le bloc 12 du schéma : envoyée seulement si renseignée ou déjà présente
+      const from = f.get('opened_from');
+      if (from || 'opened_from' in item) row.opened_from = from || null;
       const file = f.get('photo');
       if (file && file.size) row.photo_path = await uploadPhoto(file);
 
       let id = item.id;
       // Même carte ou même produit déjà dans la collection : proposer d'ajouter à cette ligne
-      const same = editing ? null : findSame(row, await loadItems());
+      // (une carte tirée d'un produit ouvert garde sa propre ligne, pour le bilan de l'ouverture)
+      const same = editing || row.opened_from ? null : findSame(row, await loadItems());
       if (same && confirm(`Tu as déjà « ${same.name} » : ${same.quantity} exemplaire(s)${same.purchase_date ? `, achat du ${frDate(same.purchase_date)}` : ''}.
 
 OK : ajouter à cette ligne (quantité, prix d'achat moyen, frais, notes).
@@ -1694,6 +1719,16 @@ async function viewItem(id) {
       </div>
       ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'moyenne des ventes Cardmarket sur 30 jours'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 && cur.source !== 'tcgdex' ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
+    ${i.opened_from ? (() => { const o = items.find((x) => x.id === i.opened_from); return o ? `<div class="notice">Tirée de <a href="#/item/${o.id}">${esc(openingLabel(o))}</a>.</div>` : ''; })() : ''}
+    ${isOpened(i) ? (() => {
+      const pulls = pullsOf(i, items), val = pulls.reduce((t, x) => t + pullValue(x), 0), c = costOf(i);
+      return `<section class="card" style="margin-top:12px"><h3 style="margin:0 0 6px">Bilan de l'ouverture</h3>
+        <p style="margin:0">Coût : <strong>${c != null ? eur(c) : '—'}</strong> · Cartes tirées : <strong>${eur(val)}</strong> (${pulls.reduce((t, x) => t + x.quantity, 0)} carte${pulls.length > 1 ? 's' : ''})
+        ${c != null && pulls.length ? ` · Bilan : <strong class="${val - c >= 0 ? 'up' : 'down'}">${val - c >= 0 ? '+' : ''}${eur(val - c)}</strong>` : ''}</p>
+        ${pulls.length ? itemList(pulls) : '<p class="muted small">Aucune carte reliée pour l\'instant.</p>'}
+        <a class="small" href="#/ajouter/tire:${i.id}">+ Ajouter une carte tirée de ce produit</a>
+        <p class="small muted" style="margin:6px 0 0">Valeur actuelle des cartes, ou montant net de vente pour celles vendues. Une carte déjà dans ta collection se relie depuis « Modifier », champ « Tirée de ».</p></section>`;
+    })() : ''}
     ${isOpened(i) ? `<div class="notice">Ouvert le ${frDate(i.opened_date)}${i.quantity > 1 ? ` (${i.quantity} exemplaires)` : ''}${costOf(i) != null ? `, coût d'achat ${eur(costOf(i))}` : ''}. Ce produit ne compte plus dans la valeur de ta collection. <button class="link" id="unopen">Annuler l'ouverture</button></div>` : ''}
     ${isSold(i) ? `<div class="notice">Vendu le ${frDate(i.sold_date)} : ${i.quantity} × ${eur(i.sold_price)}${i.sold_fees ? `, frais de vente ${eur(i.sold_fees)}` : ''}, soit ${eur(proceedsOf(i))} net. Cet objet ne compte plus dans la valeur de ta collection. <button class="link" id="unsell">Annuler la vente</button></div>` : ''}
     ${staleNote(i) && cur && !isOut(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
@@ -1797,6 +1832,7 @@ async function viewItem(id) {
 
   lineChart(document.getElementById('chart'), points, { label: `Valeur de ${i.name}` });
   showCardmarketStats(i);
+  if (isOpened(i)) hydrateThumbs();
 
   document.getElementById('manual').addEventListener('submit', async (e) => {
     e.preventDefault();
