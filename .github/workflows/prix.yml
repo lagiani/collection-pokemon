@@ -75,13 +75,24 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           BACKUP_PASSWORD: ${{ secrets.BACKUP_PASSWORD }}
+          PHOTOS: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
 
       - name: Publier la sauvegarde
-        if: steps.backup.outcome == 'success' && hashFiles('sauvegarde/*.pkbk') != ''
+        if: steps.backup.outcome == 'success' && hashFiles('sauvegarde/collection-*.pkbk') != ''
         uses: actions/upload-artifact@v4
         with:
           name: sauvegarde-collection-${{ github.run_number }}
-          path: sauvegarde/*.pkbk
+          path: sauvegarde/collection-*.pkbk
+          retention-days: 90
+          compression-level: 0
+
+      # Photos : le dimanche ou lors d'un lancement manuel
+      - name: Publier la sauvegarde des photos
+        if: steps.backup.outcome == 'success' && hashFiles('sauvegarde/photos-*.pkbk') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-photos-${{ github.run_number }}
+          path: sauvegarde/photos-*.pkbk
           retention-days: 90
           compression-level: 0
 
