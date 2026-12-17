@@ -50,7 +50,14 @@ export function round2(n) {
 // TCGdex a parfois des pannes de quelques secondes (« no available server ») :
 // on retente jusqu'à 3 fois, sauf si la carte n'existe pas (404).
 export const fetchCard = (id, delays) => fetchTcgdex('cards', id, delays);
-export const fetchSet = (id, delays) => fetchTcgdex('sets', id, delays);
+// Quelques sets anciens n'ont pas de fiche française chez TCGdex (ex. Arceus, pl4) alors que leurs cartes en ont une :
+// on prend alors la fiche anglaise (mêmes identifiants de cartes) pour que la page Sets puisse les compter.
+export const fetchSet = (id, delays) => fetchTcgdex('sets', id, delays).catch(async (e) => {
+  if (!/ 404 /.test(e.message)) throw e;
+  const res = await fetch(`${TCGDEX.replace(/\/fr$/, '/en')}/sets/${encodeURIComponent(id)}`).catch(() => null);
+  if (!res?.ok) throw e;
+  return res.json();
+});
 
 async function fetchTcgdex(kind, id, delays = [1500, 4000, 10000]) {
   for (let attempt = 0; ; attempt++) {
