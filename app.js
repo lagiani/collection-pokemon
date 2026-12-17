@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 43;
+const APP_VERSION = 44;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -302,6 +302,9 @@ const fmtAdjust = (adj) => `${adj > 0 ? '+' : ''}${String(adj).replace('.', ',')
 const costOf = (i) => (i.purchase_price == null && i.purchase_fees == null ? null : Number(i.purchase_price ?? 0) * i.quantity + Number(i.purchase_fees ?? 0));
 // Vente : prix unitaire × quantité − frais de vente
 const isSold = (i) => !!i.sold_date;
+// Scellé ouvert : sort de la collection comme un objet vendu, sans montant de vente
+const isOpened = (i) => !!i.opened_date;
+const isOut = (i) => isSold(i) || isOpened(i);
 const proceedsOf = (i) => Number(i.sold_price ?? 0) * i.quantity - Number(i.sold_fees ?? 0);
 const sealedPrice = (p) => (p?.price ? { value: p.price, low: p.low ?? null, avg30: null } : null);
 const SOURCE_LABEL = { tcgdex: 'Cardmarket', cardmarket: 'Cardmarket', psa: 'Ventes PSA (eBay US)', manuel: 'Manuel' };
@@ -408,7 +411,7 @@ let currentSplit = 'Catégorie';
 
 async function viewDashboard() {
   const everything = await loadItems();
-  const items = everything.filter((i) => !isSold(i));
+  const items = everything.filter((i) => !isOut(i));
   const sold = everything.filter(isSold);
   const soldCosted = sold.filter((i) => costOf(i) != null);
   const realized = soldCosted.reduce((s, i) => s + proceedsOf(i) - costOf(i), 0);
@@ -591,7 +594,7 @@ function missingOf(i) {
 let todoFilter = '';
 const todoCount = (items) => items.filter((i) => missingOf(i).length).length;
 async function viewTodo() {
-  const items = (await loadItems()).filter((i) => !isSold(i));
+  const items = (await loadItems()).filter((i) => !isOut(i));
   app.innerHTML = `<h2>À compléter</h2><p class="muted small" style="margin-top:0">Ce qui manque à chaque élément : valeur, lien vers Cardmarket ou TCGdex, prix d'achat, image.</p><div class="selrow"><span></span>${selToggle()}</div><div id="todo"></div>`;
   bindSelToggle();
   showTodo(items);
@@ -635,6 +638,7 @@ function describe(i) {
   if (i.category === 'gradee' && (i.grader || i.grade)) parts.push(`${i.grader ?? ''} ${i.grade ?? ''}`.trim());
   if (i.category === 'scelle' && i.product_type) parts.push(i.product_type);
   if (isSold(i)) parts.push(`vendu le ${frDate(i.sold_date)}`);
+  if (isOpened(i)) parts.push(`ouvert le ${frDate(i.opened_date)}`);
   if (i.variant && i.variant !== 'normal' && i.variant !== 'holo') parts.push(VARIANTS[i.variant] ?? i.variant);
   if (i.price_adjust != null && Number(i.price_adjust) !== 0) parts.push(`prix ${fmtAdjust(Number(i.price_adjust))}`);
   return parts.join(' · ');
@@ -647,7 +651,7 @@ function itemList(items, note = null) {
         : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}">${CATEGORIES[i.category]}</span>`}
       <span><span class="name">${flag(i.language)} ${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
         <span class="sub">${esc(describe(i))}</span>${note ? `<br><span class="sub stale">${esc(note(i))}</span>` : ''}</span>
-      <span class="price">${isSold(i) ? `${eur(proceedsOf(i))}<br><span class="sub">vendu</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
+      <span class="price">${isSold(i) ? `${eur(proceedsOf(i))}<br><span class="sub">vendu</span>` : isOpened(i) ? `${costOf(i) != null ? eur(costOf(i)) : '—'}<br><span class="sub">ouvert</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
     </a></li>`).join('')}</ul>`;
 }
 
@@ -871,7 +875,7 @@ async function mergeLines(keep, other) {
 function mergeCandidates(i, items) {
   const ref = (x) => x.tcgdex_id || (x.cardmarket_id ? `cm${x.cardmarket_id}` : null) || (x.tcgplayer_id ? `tp${x.tcgplayer_id}` : null);
   const score = (x) => (ref(i) && ref(x) === ref(i) ? 0 : norm(x.name) === norm(i.name) ? 1 : 2);
-  return items.filter((x) => x.id !== i.id && x.category === i.category && !isSold(x))
+  return items.filter((x) => x.id !== i.id && x.category === i.category && !isOut(x))
     .sort((a, b) => score(a) - score(b) || a.name.localeCompare(b.name, 'fr'))
     .map((x) => ({ x, same: score(x) < 2 }));
 }
@@ -894,7 +898,7 @@ async function viewCatalogue(filter) {
   app.innerHTML = `
     <input id="q" type="search" placeholder="Rechercher (nom, extension, numéro)" value="${esc(catState.q)}">
     <div class="seg" id="cats">
-      ${[['', 'Tout'], ...Object.entries(CATEGORIES), ['doublons', 'Doublons'], ['vendus', 'Vendus']].map(([k, l]) => `<button data-cat="${k}" aria-pressed="${catState.cat === k}">${l}</button>`).join('')}
+      ${[['', 'Tout'], ...Object.entries(CATEGORIES), ['doublons', 'Doublons'], ['vendus', 'Vendus'], ...(items.some(isOpened) ? [['ouverts', 'Ouverts']] : [])].map(([k, l]) => `<button data-cat="${k}" aria-pressed="${catState.cat === k}">${l}</button>`).join('')}
     </div>
     <div id="subs"></div>
     <select id="sort" aria-label="Trier">
@@ -914,7 +918,7 @@ async function viewCatalogue(filter) {
     const def = SUBS[catState.cat];
     if (!def) { el.innerHTML = ''; catState.sub = ''; return; }
     const counts = new Map();
-    for (const i of items) if (i.category === catState.cat && !isSold(i)) counts.set(def.key(i), (counts.get(def.key(i)) ?? 0) + 1);
+    for (const i of items) if (i.category === catState.cat && !isOut(i)) counts.set(def.key(i), (counts.get(def.key(i)) ?? 0) + 1);
     const keys = def.order ? def.order.filter((k) => counts.has(k))
       : [...counts.keys()].sort((a, b) => (a === NO_SET) - (b === NO_SET) || a.localeCompare(b, 'fr'));
     if (catState.sub && !counts.has(catState.sub)) catState.sub = '';
@@ -936,11 +940,11 @@ async function viewCatalogue(filter) {
     const q = catState.q.toLowerCase();
     const sub = SUBS[catState.cat] && catState.sub;
     const dup = duplicates(items);
-    let list = items.filter((i) => (catState.cat === 'vendus' ? isSold(i) : !isSold(i)) &&
-      (!catState.cat || catState.cat === 'vendus' || (catState.cat === 'doublons' ? dup.ids.has(i.id) : i.category === catState.cat)) &&
+    let list = items.filter((i) => (catState.cat === 'vendus' ? isSold(i) : catState.cat === 'ouverts' ? isOpened(i) : !isOut(i)) &&
+      (!catState.cat || catState.cat === 'vendus' || catState.cat === 'ouverts' || (catState.cat === 'doublons' ? dup.ids.has(i.id) : i.category === catState.cat)) &&
       (!sub || SUBS[catState.cat].key(i) === sub) &&
       (!q || `${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.notes ?? ''}`.toLowerCase().includes(q)));
-    const val = (i) => (isSold(i) ? proceedsOf(i) : i.current ? i.current.value * i.quantity : -1);
+    const val = (i) => (isSold(i) ? proceedsOf(i) : isOpened(i) ? costOf(i) ?? -1 : i.current ? i.current.value * i.quantity : -1);
     const sorters = {
       valeur: (a, b) => val(b) - val(a),
       nom: (a, b) => a.name.localeCompare(b.name, 'fr'),
@@ -954,7 +958,9 @@ async function viewCatalogue(filter) {
       ? `${dup.groups} carte${dup.groups > 1 ? 's' : ''} en plusieurs exemplaires · ${dup.extra} exemplaire${dup.extra > 1 ? 's' : ''} en trop, valeur ${eur(dup.extraValue)}${q ? ` (recherche : ${lines})` : ''}`
       : catState.cat === 'vendus'
         ? `${lines} · ${eur(list.reduce((s, i) => s + proceedsOf(i), 0))} de ventes nettes`
-        : `${lines} · ${eur(sum)}`;
+        : catState.cat === 'ouverts'
+          ? `${lines} · ${eur(list.reduce((s, i) => s + (costOf(i) ?? 0), 0))} de coût d'achat`
+          : `${lines} · ${eur(sum)}`;
     document.getElementById('results').innerHTML = list.length ? itemList(list) : '<p class="muted">Aucun élément.</p>';
     selectable(document.getElementById('results'), () => list);
     hydrateThumbs();
@@ -1085,7 +1091,7 @@ function progress({ have, total, pct }, unit = 'carte') {
 }
 
 async function viewSets() {
-  const owned = ownedBySet((await loadItems()).filter((i) => !isSold(i)));
+  const owned = ownedBySet((await loadItems()).filter((i) => !isOut(i)));
   if (!owned.size) {
     app.innerHTML = '<p class="muted">Aucune carte reliée à une fiche TCGdex pour l\'instant.</p>';
     return;
@@ -1150,7 +1156,7 @@ async function getSetDetails(set, onProgress) {
 const VARIANT_SHORT = { normal: 'normale', holo: 'holo', reverse: 'reverse' };
 
 async function viewSet(key) {
-  const items = (await loadItems()).filter((i) => !isSold(i));
+  const items = (await loadItems()).filter((i) => !isOut(i));
   const owned = ownedBySet(items);
   const itemImg = new Map(items.map((i) => [i.id, i.image_url ? imgUrl(i.image_url) : null]));
   app.innerHTML = '<p class="muted">Chargement…</p>';
@@ -1282,7 +1288,7 @@ async function viewSet(key) {
 function duplicates(items) {
   const groups = new Map();
   for (const i of items) {
-    if (i.category !== 'carte' || isSold(i)) continue;
+    if (i.category !== 'carte' || isOut(i)) continue;
     const k = [i.tcgdex_id || norm(i.name), i.variant ?? '', i.language ?? 'FR'].join('|');
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(i);
@@ -1665,7 +1671,7 @@ async function viewItem(id) {
   const photo = i.image_url && i.photo_path ? await photoUrl(i.photo_path) : null;
   const cur = i.current;
   const cost = costOf(i);
-  const gain = isSold(i) ? (cost != null ? proceedsOf(i) - cost : null) : cur && cost != null ? cur.value * i.quantity - cost : null;
+  const gain = isOpened(i) ? null : isSold(i) ? (cost != null ? proceedsOf(i) - cost : null) : cur && cost != null ? cur.value * i.quantity - cost : null;
 
   // Une valeur par jour pour la courbe (le manuel l'emporte le même jour)
   const adjusted = cur && cur.source !== 'manuel' && i.price_adjust != null && Number(i.price_adjust) !== 0;
@@ -1688,10 +1694,11 @@ async function viewItem(id) {
       </div>
       ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'moyenne des ventes Cardmarket sur 30 jours'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 && cur.source !== 'tcgdex' ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
+    ${isOpened(i) ? `<div class="notice">Ouvert le ${frDate(i.opened_date)}${i.quantity > 1 ? ` (${i.quantity} exemplaires)` : ''}${costOf(i) != null ? `, coût d'achat ${eur(costOf(i))}` : ''}. Ce produit ne compte plus dans la valeur de ta collection. <button class="link" id="unopen">Annuler l'ouverture</button></div>` : ''}
     ${isSold(i) ? `<div class="notice">Vendu le ${frDate(i.sold_date)} : ${i.quantity} × ${eur(i.sold_price)}${i.sold_fees ? `, frais de vente ${eur(i.sold_fees)}` : ''}, soit ${eur(proceedsOf(i))} net. Cet objet ne compte plus dans la valeur de ta collection. <button class="link" id="unsell">Annuler la vente</button></div>` : ''}
-    ${staleNote(i) && cur && !isSold(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
-    ${!isSold(i) && i.category === 'scelle' && !i.cardmarket_id ? `<div class="notice">Pas relié à un produit Cardmarket : pas de prix automatique. <button class="link" id="link">Relier à Cardmarket</button></div>` : ''}
-    ${!isSold(i) && i.category !== 'scelle' && !i.tcgdex_id ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
+    ${staleNote(i) && cur && !isOut(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
+    ${!isOut(i) && i.category === 'scelle' && !i.cardmarket_id ? `<div class="notice">Pas relié à un produit Cardmarket : pas de prix automatique. <button class="link" id="link">Relier à Cardmarket</button></div>` : ''}
+    ${!isOut(i) && i.category !== 'scelle' && !i.tcgdex_id ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
     <div id="cmstats"></div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
@@ -1721,7 +1728,7 @@ async function viewItem(id) {
       ${i.notes ? `<dt>Notes</dt><dd>${esc(maskText(i.notes))}</dd>` : ''}
     </dl>
     ${photo ? `<h2>Ma photo</h2><img class="big" onerror="this.remove()" alt="Photo personnelle" src="${esc(photo)}">` : ''}
-    ${isSold(i) || i.quantity < 2 ? '' : `<details class="card" style="margin-top:20px" id="splitbox">
+    ${isOut(i) || i.quantity < 2 ? '' : `<details class="card" style="margin-top:20px" id="splitbox">
       <summary><strong>Scinder la ligne</strong></summary>
       <form id="split" class="stack" style="margin-top:10px">
         <p class="small muted" style="margin:0">Déplace une partie des ${i.quantity} exemplaires sur une nouvelle ligne (autre prix d'achat, autre modèle…). L'historique des prix est copié.</p>
@@ -1741,7 +1748,7 @@ async function viewItem(id) {
         <button class="primary" type="submit">Scinder</button>
       </form>
     </details>`}
-    ${isSold(i) ? '' : (() => {
+    ${isOut(i) ? '' : (() => {
       const cands = mergeCandidates(i, items);
       return cands.length ? `<details class="card" style="margin-top:20px" id="mergebox">
       <summary><strong>Fusionner avec une autre ligne</strong></summary>
@@ -1756,7 +1763,7 @@ async function viewItem(id) {
       </form>
     </details>` : '';
     })()}
-    ${isSold(i) ? '' : `<details class="card" style="margin-top:20px" id="sellbox">
+    ${isOut(i) ? '' : `<details class="card" style="margin-top:20px" id="sellbox">
       <summary><strong>Marquer comme vendu</strong></summary>
       <form id="sell" class="stack" style="margin-top:10px">
         <div class="row2">
@@ -1771,6 +1778,18 @@ async function viewItem(id) {
         <button class="primary" type="submit">Enregistrer la vente</button>
       </form>
     </details>`}
+    ${i.category === 'scelle' && !isOut(i) ? `<details class="card" style="margin-top:20px" id="openbox">
+      <summary><strong>J'ai ouvert ce scellé</strong></summary>
+      <form id="open" class="stack" style="margin-top:10px">
+        <div class="row2">
+          <div><label for="o-q">Quantité ouverte</label><input id="o-q" name="q" type="number" min="1" max="${i.quantity}" value="1" required></div>
+          <div><label for="o-date">Date d'ouverture</label><input id="o-date" name="date" type="date" value="${today()}" required></div>
+        </div>
+        <div><label for="o-note">Note (facultatif)</label><input id="o-note" name="note" placeholder="ex. Dracaufeu ex sorti"></div>
+        <p class="small muted" style="margin:0">Le produit ouvert sort de la valeur de ta collection et passe dans Catalogue → Ouverts, avec son coût d'achat. ${i.quantity > 1 ? 'Ouverture partielle : une ligne « ouverte » est créée, la ligne d\'origine garde le reste.' : ''}</p>
+        <button class="primary" type="submit">Enregistrer l'ouverture</button>
+      </form>
+    </details>` : ''}
     <div class="stack" style="margin-top:20px">
       <button class="secondary" id="edit">Modifier</button>
       <button class="danger" id="delete">Supprimer de ma collection</button>
@@ -1812,6 +1831,31 @@ async function viewItem(id) {
       toast('Erreur : ' + (err.message ?? err), 5000);
       btn.disabled = false;
     }
+  });
+  document.getElementById('open')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      await openItem(i, new FormData(e.target));
+      invalidate();
+      historyCache = null;
+      toast('Ouverture enregistrée');
+      location.hash = '#/catalogue/ouverts';
+    } catch (err) {
+      toast('Erreur : ' + (err.message ?? err), 5000);
+      btn.disabled = false;
+    }
+  });
+  document.getElementById('unopen')?.addEventListener('click', async () => {
+    if (!confirm('Annuler l\'ouverture ? Le produit revient dans ta collection.')) return;
+    // On retire aussi la trace « Ouvert le … » ajoutée aux notes à l'ouverture
+    const notes = (i.notes ?? '').replace(/(?:\s*;\s*)?Ouvert le \d{2}\/\d{2}\/\d{4}[^;]*$/, '').trim() || null;
+    const { error } = await sb.from('items').update({ opened_date: null, notes }).eq('id', id);
+    if (error) return toast('Erreur : ' + error.message);
+    invalidate();
+    historyCache = null;
+    viewItem(id);
   });
   document.getElementById('unsell')?.addEventListener('click', async () => {
     if (!confirm('Annuler la vente ? L\'objet revient dans ta collection.')) return;
@@ -1928,6 +1972,36 @@ async function sellItem(i, f) {
   if (e4) throw e4;
 }
 
+// Ouverture d'un scellé : totale, la ligne est marquée ouverte ; partielle, une copie ouverte (avec son historique
+// de prix et sa part des frais d'achat) prend la quantité ouverte, la ligne d'origine garde le reste.
+async function openItem(i, f) {
+  const q = parseInt(f.get('q'));
+  if (!(q >= 1 && q <= i.quantity)) throw new Error(`quantité entre 1 et ${i.quantity}`);
+  const date = f.get('date');
+  if (!date) throw new Error('date d\'ouverture manquante');
+  const note = f.get('note')?.trim();
+  const trace = `Ouvert le ${frDate(date)}${q < i.quantity ? ` (${q} sur ${i.quantity})` : ''}${note ? ` : ${note}` : ''}`;
+  const notes = (n) => (n ? `${n} ; ${trace}` : trace);
+  if (q === i.quantity) {
+    const { error } = await sb.from('items').update({ opened_date: date, notes: notes(i.notes) }).eq('id', i.id);
+    if (error) throw error;
+    return;
+  }
+  const share = i.purchase_fees != null ? round2((Number(i.purchase_fees) * q) / i.quantity) : null;
+  const { id, created_at, updated_at, user_id, current, ...rest } = i;
+  const copy = { ...rest, id: crypto.randomUUID(), quantity: q, purchase_fees: share, opened_date: date, notes: notes(i.notes) };
+  const { error } = await sb.from('items').insert(copy);
+  if (error) throw error;
+  const { data: hist, error: e2 } = await sb.from('price_history').select('date,value,low,avg30,source,sales').eq('item_id', i.id);
+  if (e2) throw e2;
+  if (hist.length) {
+    const { error: e3 } = await sb.from('price_history').insert(hist.map((h) => ({ ...h, item_id: copy.id })));
+    if (e3) throw e3;
+  }
+  const { error: e4 } = await sb.from('items').update({ quantity: i.quantity - q, ...(share != null ? { purchase_fees: round2(Number(i.purchase_fees) - share) } : {}) }).eq('id', i.id);
+  if (e4) throw e4;
+}
+
 let linkIntent = false;
 async function viewEdit(id) {
   const items = await loadItems();
@@ -1979,7 +2053,7 @@ async function viewSellers() {
           parts.push(`part ${pctTxt(l.share)}${v != null ? `, soit ${eur(v * l.share)}` : ''}`);
         }
         if (costOf(i) == null) parts.push('sans prix d\'achat');
-        if (!isSold(i) && !i.current) parts.push('sans valeur');
+        if (!isOut(i) && !i.current) parts.push('sans valeur');
         return parts.join(' · ');
       })}
     </details>`).join('')}`;
@@ -2340,7 +2414,7 @@ async function viewData() {
       for (const key of [k.base, k.full]) {
         if (!key) continue;
         existing.add(key);
-        if (item && !isSold(item) && !lines.has(key)) lines.set(key, item);
+        if (item && !isOut(item) && !lines.has(key)) lines.set(key, item);
       }
     };
     (await loadItems(true)).forEach((i) => remember(importKeys(i), i));
@@ -2435,7 +2509,7 @@ async function readBackupFile(file, password) {
 // Inventaire pour l'assurance : page imprimable (Imprimer → Enregistrer en PDF), objets non vendus,
 // classés par catégorie puis par valeur. Montants toujours affichés, même en mode discret.
 async function viewInsurance() {
-  const items = (await loadItems()).filter((i) => !isSold(i));
+  const items = (await loadItems()).filter((i) => !isOut(i));
   const withImages = localStorage.getItem('assur-img') !== '0';
   const owner = localStorage.getItem('assur-owner') ?? '';
   const total = (i) => (i.current ? Number(i.current.value) * i.quantity : null);
@@ -2574,7 +2648,7 @@ function findSame(x, items) {
   if (!k) return null;
   const want = k.full ?? k.base;
   return items.find((i) => {
-    if (isSold(i) || i.id === x.id) return false;
+    if (isOut(i) || i.id === x.id) return false;
     const ki = importKeys(i);
     return ki && (ki.full === want || ki.base === want);
   }) ?? null;
