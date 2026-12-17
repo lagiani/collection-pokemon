@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 41;
+const APP_VERSION = 42;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -2261,7 +2261,7 @@ async function viewData() {
     </div>
     <h2>Restaurer une sauvegarde</h2>
     <form id="restore" class="card stack">
-      <p class="small muted" style="margin:0">Fichier de sauvegarde automatique (.zip téléchargé depuis GitHub, ou .pkbk) ou sauvegarde JSON exportée ci-dessus. Les éléments absents de ta collection sont recréés avec leur historique ; ceux qui existent déjà ne sont pas modifiés.</p>
+      <p class="small muted" style="margin:0">Fichier de sauvegarde automatique (.zip téléchargé depuis GitHub, ou .pkbk), y compris celui des photos, ou sauvegarde JSON exportée ci-dessus. Ce qui manque est recréé (éléments avec leur historique, photos) ; ce qui existe déjà n'est pas modifié.</p>
       <input type="file" id="bkfile" accept=".zip,.pkbk,.json,application/zip,application/json" required>
       <input type="password" id="bkpass" autocomplete="off" placeholder="Mot de passe (sauvegarde automatique)">
       <button class="secondary" type="submit">Restaurer</button>
@@ -2294,6 +2294,13 @@ async function viewData() {
       log.textContent = 'Lecture du fichier…';
       const backup = await readBackupFile(document.getElementById('bkfile').files[0], document.getElementById('bkpass').value);
       const when = backup.exported_at ? new Date(backup.exported_at).toLocaleString('fr-FR') : 'date inconnue';
+      if (backup.photos) {
+        if (!confirm(`Sauvegarde des photos du ${when} : ${backup.photos.length} photo(s). Restaurer celles qui manquent ?`)) { log.textContent = ''; return; }
+        const n = await restorePhotos(backup.photos, (t) => (log.textContent = t));
+        photoUrls.clear();
+        log.innerHTML = `<p><strong>Restauration des photos terminée.</strong> ${n} photo(s) recréée(s), ${backup.photos.length - n} déjà présente(s).</p>`;
+        return;
+      }
       if (!confirm(`Sauvegarde du ${when} : ${backup.items.length} éléments, ${backup.history.length} prix. Restaurer ce qui manque ?`)) { log.textContent = ''; return; }
       const res = await restoreBackup(backup, (t) => (log.textContent = t));
       invalidate();
@@ -2418,9 +2425,23 @@ async function readBackupFile(file, password) {
   }
   let json;
   try { json = JSON.parse(text.decode(buf)); } catch { throw new Error('fichier illisible : ce n\'est pas une sauvegarde de la collection'); }
+  if (Array.isArray(json.photos)) return json;
   if (!Array.isArray(json.items) || !Array.isArray(json.history)) throw new Error('ce fichier n\'est pas une sauvegarde de la collection');
   return json;
 }
+// Photos : recrée celles qui manquent dans le stockage, sans toucher aux autres
+async function restorePhotos(photos, log) {
+  let n = 0;
+  for (const [k, p] of photos.entries()) {
+    log(`Photos : ${k + 1}/${photos.length}…`);
+    const bytes = Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0));
+    const { error } = await netRetry(() => sb.storage.from('photos').upload(p.path, new Blob([bytes], { type: p.type }), { contentType: p.type, upsert: false }));
+    if (!error) n++;
+    else if (!/exist|duplicate|409/i.test(`${error.message} ${error.statusCode ?? ''}`)) throw error;
+  }
+  return n;
+}
+
 // Ajoute ce qui manque, sans rien écraser
 async function restoreBackup({ items, history }, log) {
   const before = new Set((await loadItems(true)).map((i) => i.id));
