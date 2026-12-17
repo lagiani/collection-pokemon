@@ -256,3 +256,22 @@ label.check { display: flex; gap: 10px; align-items: flex-start; font-size: .9re
 label.check input { width: auto; margin-top: 3px; }
 fieldset.choices { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 10px; }
 fieldset.choices legend { padding: 0 4px; font-size: .9rem; color: var(--ink-2); }
+
+/* Inventaire pour l'assurance */
+.assurdoc { margin-top: 16px; }
+.assurdoc h1 { font-size: 1.4rem; margin: 0 0 4px; }
+.assurdoc h2 { font-size: 1.05rem; margin: 22px 0 6px; }
+table.assur { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.assur th, table.assur td { border-bottom: 1px solid var(--line); padding: 5px 4px; text-align: left; vertical-align: top; }
+table.assur th.num, table.assur td.num { text-align: right; white-space: nowrap; }
+table.assur img { width: 44px; height: auto; display: block; }
+table.assur.sum { max-width: 520px; font-size: 14px; }
+@media print {
+  @page { margin: 12mm; }
+  :root { --bg: #fff; --surface: #fff; --ink: #000; --ink-2: #333; --line: #bbb; color-scheme: light; }
+  html, body { background: #fff !important; color: #000 !important; padding: 0 !important; }
+  header.top, nav.bottom, #selbar, .noprint, .offline, .toast { display: none !important; }
+  main#app { padding: 0 !important; max-width: none !important; }
+  table.assur tr { break-inside: avoid; }
+  table.assur thead { display: table-header-group; }
+}

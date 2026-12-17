@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 42;
+const APP_VERSION = 43;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -322,12 +322,13 @@ const routes = {
   vendeurs: viewSellers,
   acompleter: viewTodo,
   lot: viewBulk,
+  assurance: viewInsurance,
 };
 
 async function route(keepScroll = false) {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter'].includes(name) ? '' : name === 'lot' ? 'catalogue' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter'].includes(name) ? '' : name === 'lot' ? 'catalogue' : name === 'assurance' ? 'donnees' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
@@ -2255,6 +2256,7 @@ async function viewData() {
     </div>
     <h2>Exporter</h2>
     <div class="stack">
+      <button class="secondary" id="assur">Inventaire pour l'assurance (PDF)</button>
       <button class="secondary" id="expcsv">Catalogue avec valeurs actuelles (CSV)</button>
       <button class="secondary" id="expjson">Sauvegarde complète avec l'historique (JSON)</button>
       <button class="secondary" id="tpl">Modèle d'import vide (CSV)</button>
@@ -2271,6 +2273,7 @@ async function viewData() {
     <p class="muted small">Connecté : ${esc(user.email)}</p>
     <p class="muted small">Version de l'appli : ${APP_VERSION}</p>`;
 
+  document.getElementById('assur').addEventListener('click', () => { location.hash = '#/assurance'; });
   document.getElementById('tpl').addEventListener('click', () =>
     download('modele-import.csv', '﻿' + CSV_COLUMNS.join(';') + '\n', 'text/csv'));
 
@@ -2429,6 +2432,75 @@ async function readBackupFile(file, password) {
   if (!Array.isArray(json.items) || !Array.isArray(json.history)) throw new Error('ce fichier n\'est pas une sauvegarde de la collection');
   return json;
 }
+// Inventaire pour l'assurance : page imprimable (Imprimer → Enregistrer en PDF), objets non vendus,
+// classés par catégorie puis par valeur. Montants toujours affichés, même en mode discret.
+async function viewInsurance() {
+  const items = (await loadItems()).filter((i) => !isSold(i));
+  const withImages = localStorage.getItem('assur-img') !== '0';
+  const owner = localStorage.getItem('assur-owner') ?? '';
+  const total = (i) => (i.current ? Number(i.current.value) * i.quantity : null);
+  const sum = (list, f) => list.reduce((t, i) => t + (f(i) ?? 0), 0);
+  const dates = items.map((i) => i.current?.date).filter(Boolean).sort();
+  const lastDate = dates.length ? frDate(dates[dates.length - 1]) : null;
+  const unvalued = items.filter((i) => !i.current);
+  const objects = sum(items, (i) => i.quantity);
+  const pics = new Map();
+  if (withImages) {
+    await Promise.all(items.map(async (i) => {
+      const url = i.photo_path ? await photoUrl(i.photo_path) : null;
+      pics.set(i.id, url ?? (i.image_url ? imgUrl(i.image_url) : null));
+    }));
+  }
+  const money = (n) => (n == null ? '—' : eurRaw(n));
+  const detail = (i) => {
+    const d = [];
+    if (i.set_name) d.push(i.set_name);
+    if (i.card_number) d.push(`n° ${i.card_number}`);
+    if (i.category === 'gradee' && (i.grader || i.grade)) d.push(`gradée ${`${i.grader ?? ''} ${i.grade ?? ''}`.trim()}`);
+    if (i.category === 'scelle' && i.product_type) d.push(i.product_type);
+    if (i.variant && i.variant !== 'normal') d.push(VARIANTS[i.variant] ?? i.variant);
+    if (i.language) d.push(i.language);
+    if (i.condition) d.push(i.condition);
+    return d.join(' · ');
+  };
+  const section = (cat, label) => {
+    const list = items.filter((i) => i.category === cat).sort((a, b) => (total(b) ?? -1) - (total(a) ?? -1));
+    if (!list.length) return '';
+    return `<h2>${label} — ${sum(list, (i) => i.quantity)} objet(s), ${money(sum(list, total))}</h2>
+      <table class="assur"><thead><tr>${withImages ? '<th></th>' : ''}<th>Désignation</th><th class="num">Qté</th><th>Achat</th><th class="num">Valeur unitaire</th><th class="num">Valeur totale</th></tr></thead>
+      <tbody>${list.map((i) => `<tr>
+        ${withImages ? `<td>${pics.get(i.id) ? `<img referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(pics.get(i.id))}">` : ''}</td>` : ''}
+        <td><strong>${esc(i.name)}</strong><br><span class="small">${esc(detail(i))}</span></td>
+        <td class="num">${i.quantity}</td>
+        <td class="small">${[i.purchase_date ? frDate(i.purchase_date) : null, i.purchase_price != null ? `${money(Number(i.purchase_price))} l'unité` : null].filter(Boolean).join('<br>') || '—'}</td>
+        <td class="num">${i.current ? money(Number(i.current.value)) : '—'}</td>
+        <td class="num"><strong>${money(total(i))}</strong></td></tr>`).join('')}</tbody></table>`;
+  };
+  app.innerHTML = `
+    <div class="noprint stack">
+      <p><a href="#/donnees">← Données</a></p>
+      <p class="small muted" style="margin:0">Touche « Imprimer », puis choisis « Enregistrer au format PDF » comme imprimante. Les montants s'affichent même en mode discret.</p>
+      <div><label for="as-owner">Titulaire (imprimé en tête du document)</label><input id="as-owner" value="${esc(owner)}" placeholder="Prénom Nom"></div>
+      <label class="check"><input type="checkbox" id="as-img" ${withImages ? 'checked' : ''}> Avec les images (photos personnelles en priorité)</label>
+      <button id="as-print">Imprimer / Enregistrer en PDF</button>
+    </div>
+    <article class="assurdoc">
+      <h1>Inventaire de collection Pokémon</h1>
+      <p>Établi le ${frDate(today())}${owner ? ` · Titulaire : <strong>${esc(owner)}</strong>` : ''}</p>
+      <table class="assur sum"><tbody>
+        <tr><td>Objets (hors objets vendus)</td><td class="num">${objects} (${items.length} lignes)</td></tr>
+        <tr><td>Valeur estimée totale</td><td class="num"><strong>${money(sum(items, total))}</strong></td></tr>
+        <tr><td>Coût d'achat connu</td><td class="num">${money(sum(items, costOf))}</td></tr>
+        ${unvalued.length ? `<tr><td>Objets sans valeur estimée (comptés 0 €)</td><td class="num">${sum(unvalued, (i) => i.quantity)}</td></tr>` : ''}
+      </tbody></table>
+      ${section('gradee', 'Cartes gradées')}${section('carte', 'Cartes')}${section('scelle', 'Produits scellés')}
+      <p class="small">Valeurs estimées${lastDate ? ` au ${lastDate}` : ''} : prix de marché Cardmarket (moyenne des ventes sur 30 jours) pour les cartes et le scellé, prix médian des ventes eBay et Fanatics Collect pour les cartes PSA, ou valeur saisie à la main. Ce sont des estimations de marché, pas une expertise.</p>
+    </article>`;
+  document.getElementById('as-owner').addEventListener('change', (e) => { localStorage.setItem('assur-owner', e.target.value.trim()); route(true); });
+  document.getElementById('as-img').addEventListener('change', (e) => { localStorage.setItem('assur-img', e.target.checked ? '1' : '0'); route(true); });
+  document.getElementById('as-print').addEventListener('click', () => window.print());
+}
+
 // Photos : recrée celles qui manquent dans le stockage, sans toucher aux autres
 async function restorePhotos(photos, log) {
   let n = 0;
