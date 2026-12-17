@@ -3,6 +3,7 @@
 //   On ne notifie que les nouvelles alertes du jour, pas celles déjà signalées la veille.
 // - Liste de souhaits : un souhait qui passe à son prix cible ou en dessous. La colonne wishlist.notified
 //   (bloc 10 du schéma) évite de le répéter chaque jour ; elle repasse à faux si le prix remonte.
+// - Le 1er du mois : cartes gradées dont la valeur, saisie à la main, a plus de 3 mois (ou sans valeur).
 // Le nom du « sujet » ntfy sert de mot de passe : il vient du secret GitHub NTFY_TOPIC, jamais du dépôt public.
 
 import fs from 'node:fs';
@@ -44,10 +45,12 @@ const yesterday = new Date(Date.now() - 864e5).toISOString().slice(0, 10);
 const lines = [];
 
 // 1. Alertes de variation
-const [items, hist] = await Promise.all([
-  selectAll('items?select=id,name,language,quantity,price_adjust,sold_date&order=created_at'),
+const [all, hist] = await Promise.all([
+  selectAll('items?select=id,name,language,quantity,price_adjust,sold_date,opened_date,category,grader,grade&order=created_at'),
   selectAll('price_history?select=item_id,date,value,source&order=id'),
 ]);
+// Scellés ouverts : hors collection, pas d'alerte
+const items = all.filter((i) => !i.opened_date);
 const alerts = (asOf) => (movesAt(items, hist, asOf, ALERT.days).moves ?? []).filter(isAlert);
 const before = new Set(alerts(yesterday).map((m) => m.i.id));
 const fresh = alerts(today).filter((m) => !before.has(m.i.id)).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
@@ -87,7 +90,22 @@ if (wishes.length) {
   }
 }
 
-// 3. Envoi : une seule notification par jour, seulement s'il y a quelque chose à dire
+// 3. Le 1er du mois (ou GRADEES=1) : gradées à réévaluer. Sans prix automatique (PCA, Collect Aura…),
+//    leur valeur est saisie à la main et vieillit sans qu'on le voie.
+if (today.endsWith('-01') || process.env.GRADEES === '1') {
+  const limit = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+  const last = new Map();
+  for (const h of hist) { const l = last.get(h.item_id); if (!l || h.date > l.date || (h.date === l.date && h.source === 'manuel')) last.set(h.item_id, h); }
+  const old = all.filter((i) => i.category === 'gradee' && !i.sold_date && !i.opened_date)
+    .map((i) => ({ i, h: last.get(i.id) }))
+    .filter(({ h }) => !h || (h.source === 'manuel' && h.date < limit))
+    .sort((a, b) => (a.h?.date ?? '').localeCompare(b.h?.date ?? ''));
+  const fr = (d) => d.split('-').reverse().join('/');
+  for (const { i, h } of old) lines.push(`🏷️ À réévaluer : ${i.name} ${[i.grader, i.grade].filter(Boolean).join(' ')}${h ? ` (valeur du ${fr(h.date)})` : ' (sans valeur)'}`);
+  console.log(`Gradées à réévaluer : ${old.length}.`);
+}
+
+// 4. Envoi : une seule notification par jour, seulement s'il y a quelque chose à dire
 if (!lines.length) {
   console.log('Rien à notifier aujourd\'hui.');
   process.exit(0);
