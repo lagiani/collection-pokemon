@@ -34,6 +34,18 @@ export function cardPriceStats(cardmarket, variant) {
 }
 
 // Prix d'un produit du guide de prix Cardmarket (produits scellés).
+// Prix moyen Cardmarket suspect : une vente isolée sur un produit qui se vend rarement peut faire bondir
+// la moyenne (ex. tri-pack à 113 € alors que l'offre la moins chère est à 34 €). On le juge suspect quand
+// il s'éloigne de plus de 50 % de la valeur affichée ET qu'il est incohérent avec l'offre la moins chère
+// (plus du double, ou moins de la moitié). Renvoie 'hausse', 'baisse' ou null.
+export function suspectGuidePrice(price, shown) {
+  if (!price?.low || !(shown > 0)) return null;
+  const r = price.value / shown;
+  if (price.value > 2 * price.low && r >= 1.5) return 'hausse';
+  if (price.value < price.low / 2 && r <= 1 / 1.5) return 'baisse';
+  return null;
+}
+
 export function pickGuidePrice(g) {
   if (!g) return null;
   const pos = (v) => (typeof v === 'number' && v > 0 ? round2(v) : null);
