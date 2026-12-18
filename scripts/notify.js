@@ -3,6 +3,7 @@
 //   On ne notifie que les nouvelles alertes du jour, pas celles déjà signalées la veille.
 // - Liste de souhaits : un souhait qui passe à son prix cible ou en dessous. La colonne wishlist.notified
 //   (bloc 10 du schéma) évite de le répéter chaque jour ; elle repasse à faux si le prix remonte.
+// - Prix Cardmarket suspects écartés par le relevé (update-prices.js, fichier prix-suspects.json).
 // - Le 1er du mois : cartes gradées dont la valeur, saisie à la main, a plus de 3 mois (ou sans valeur).
 // Le nom du « sujet » ntfy sert de mot de passe : il vient du secret GitHub NTFY_TOPIC, jamais du dépôt public.
 
@@ -56,6 +57,13 @@ const before = new Set(alerts(yesterday).map((m) => m.i.id));
 const fresh = alerts(today).filter((m) => !before.has(m.i.id)).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
 for (const m of fresh) lines.push(`${m.pct > 0 ? '📈' : '📉'} ${m.i.name} (${m.i.language ?? 'FR'}) : ${pct(m.pct)} en ${ALERT.days} j, ${eur(m.now)}`);
 console.log(`Alertes : ${fresh.length} nouvelle(s), ${before.size} déjà signalée(s) hier.`);
+
+// 1 bis. Prix Cardmarket suspects écartés par le relevé (vente isolée) : signalés une seule fois
+try {
+  for (const x of JSON.parse(fs.readFileSync('prix-suspects.json', 'utf8'))) {
+    lines.push(`🧐 Prix ignoré : ${x.name}, vente isolée à ${eur(x.value)} (offre la moins chère ${eur(x.low)}), on garde ${eur(x.kept)}`);
+  }
+} catch { /* pas de fichier : relevé non lancé ou ancien */ }
 
 // 2. Liste de souhaits
 let wishes = [];

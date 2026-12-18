@@ -3,7 +3,8 @@
 // Lancé par GitHub Actions (.github/workflows/prix.yml).
 // N'enregistre une nouvelle ligne que si le prix d'une carte a changé.
 
-import { pickPrice, pickGuidePrice, fetchCard } from '../prix.js';
+import { pickPrice, pickGuidePrice, suspectGuidePrice, fetchCard } from '../prix.js';
+import fs from 'node:fs';
 import { downloadPriceGuide } from './build-sealed.js';
 import { fetchPsaPrices, usdPerEur, isPsa } from './psa.js';
 import { fetchRetry } from './net.js';
@@ -40,7 +41,7 @@ const today = new Date().toISOString().slice(0, 10);
 const items = await selectAll(
   'items?select=id,user_id,tcgdex_id,variant&category=eq.carte&tcgdex_id=not.is.null&order=id'
 );
-const sealed = await selectAll('items?select=id,user_id,cardmarket_id&cardmarket_id=not.is.null&order=id').catch((e) => {
+const sealed = await selectAll('items?select=id,user_id,name,cardmarket_id&cardmarket_id=not.is.null&order=id').catch((e) => {
   console.log(`Scellé ignoré (colonne cardmarket_id absente ? exécuter le bloc 5 du schéma) : ${e.message}`);
   return [];
 });
@@ -116,6 +117,9 @@ for (const item of reverseFallback) {
 }
 if (reverseFallback.length) console.log(`${reverseFallback.length} reverses prises dans le guide Cardmarket (fiche reverse séparée).`);
 
+// Valeur affichée dans l'appli (valeur manuelle prioritaire), référence du contrôle des prix suspects
+const shown = new Map((sealed.length ? await selectAll('item_values?select=item_id,value&order=item_id') : []).map((r) => [r.item_id, Number(r.value)]));
+const suspects = [];
 if (sealed.length) {
   let sealedWithout = 0;
   for (const item of sealed) {
@@ -123,8 +127,17 @@ if (sealed.length) {
     if (!price) { sealedWithout++; continue; }
     if (latest.get(item.id) === price.value) continue;
     rows.push({ item_id: item.id, user_id: item.user_id, date: today, value: price.value, low: price.low, avg30: price.avg30, source: 'cardmarket' });
+    // Prix suspect : on l'enregistre quand même (il ne sera pas resignalé demain), mais une valeur manuelle
+    // du même jour garde la valeur affichée jusqu'à ce que Cardmarket publie un nouveau prix moyen.
+    const kept = shown.get(item.id);
+    const why = suspectGuidePrice(price, kept);
+    if (why) {
+      rows.push({ item_id: item.id, user_id: item.user_id, date: today, value: kept, low: null, avg30: null, source: 'manuel' });
+      suspects.push({ name: item.name, why, value: price.value, low: price.low, kept });
+      console.log(`  Prix suspect (${why}) ignoré : ${item.name} ${price.value} € (offre min ${price.low} €), on garde ${kept} €`);
+    }
   }
-  console.log(`${sealed.length} produits scellés suivis, ${sealedWithout} sans prix Cardmarket.`);
+  console.log(`${sealed.length} produits scellés suivis, ${sealedWithout} sans prix Cardmarket, ${suspects.length} prix suspect(s) écarté(s).`);
 }
 
 // Cartes gradées PSA liées à une fiche TCGplayer / PokemonPriceTracker
@@ -163,6 +176,8 @@ for (let i = 0; i < rows.length; i += 500) {
 }
 
 console.log(`${rows.length} prix modifiés enregistrés.`);
+// Lu par notify.js (même job GitHub Actions)
+fs.writeFileSync('prix-suspects.json', JSON.stringify(suspects));
 console.log(`${withoutPrice} cartes sans prix Cardmarket dans TCGdex.`);
 if (failures.length) {
   console.log(`${failures.length} fiches TCGdex en erreur : ${failures.join(', ')}`);
