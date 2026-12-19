@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 47;
+const APP_VERSION = 48;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1741,7 +1741,7 @@ async function viewItem(id) {
     ${isSold(i) ? `<div class="notice">Vendu le ${frDate(i.sold_date)} : ${i.quantity} × ${eur(i.sold_price)}${i.sold_fees ? `, frais de vente ${eur(i.sold_fees)}` : ''}, soit ${eur(proceedsOf(i))} net. Cet objet ne compte plus dans la valeur de ta collection. <button class="link" id="unsell">Annuler la vente</button></div>` : ''}
     ${staleNote(i) && cur && !isOut(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
     ${!isOut(i) && i.category === 'scelle' && !i.cardmarket_id ? `<div class="notice">Pas relié à un produit Cardmarket : pas de prix automatique. <button class="link" id="link">Relier à Cardmarket</button></div>` : ''}
-    ${!isOut(i) && i.category !== 'scelle' && !i.tcgdex_id ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
+    ${!isOut(i) && i.category !== 'scelle' && !i.tcgdex_id && !(i.category === 'carte' && i.cardmarket_id) ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
     <div id="cmstats"></div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
