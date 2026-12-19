@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 46;
+const APP_VERSION = 47;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -876,7 +876,15 @@ async function mergeLines(keep, other) {
   if (e2) throw e2;
   const { error: e3 } = await sb.from('items').delete().eq('id', other.id);
   if (e3) throw e3;
-  if (other.photo_path && upd.photo_path !== other.photo_path) await sb.storage.from('photos').remove([other.photo_path]).catch(() => {});
+  if (other.photo_path && upd.photo_path !== other.photo_path) await removePhotoIfUnused(other.photo_path, [other.id]);
+}
+// Une photo peut servir à plusieurs lignes (deuxième exemplaire, ouverture partielle) : on ne l'efface
+// du stockage que si plus aucune autre ligne ne l'utilise. En cas de doute (erreur de lecture), on la garde.
+async function removePhotoIfUnused(path, exceptIds = []) {
+  if (!path) return;
+  const { data, error } = await sb.from('items').select('id').eq('photo_path', path);
+  if (error || (data ?? []).some((r) => !exceptIds.includes(r.id))) return;
+  await sb.storage.from('photos').remove([path]).catch(() => {});
 }
 // Lignes proposées pour une fusion : même catégorie, non vendues ; même référence d'abord, puis même nom
 function mergeCandidates(i, items) {
@@ -1941,9 +1949,9 @@ async function viewItem(id) {
   document.getElementById('edit').addEventListener('click', () => (location.hash = `#/modifier/${id}`));
   document.getElementById('delete').addEventListener('click', async () => {
     if (!confirm(`Supprimer « ${i.name} » et tout son historique ?`)) return;
-    if (i.photo_path) await sb.storage.from('photos').remove([i.photo_path]);
     const { error } = await sb.from('items').delete().eq('id', id);
     if (error) return toast('Erreur : ' + error.message);
+    await removePhotoIfUnused(i.photo_path, [id]);
     invalidate();
     toast('Supprimé');
     location.hash = '#/catalogue';
