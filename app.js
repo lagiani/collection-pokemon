@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 48;
+const APP_VERSION = 49;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -997,13 +997,18 @@ async function viewCatalogue(filter) {
   render();
 }
 
+// Lien direct vers la fiche Cardmarket à partir de son numéro (idProduct)
+const cardmarketUrl = (id) => `https://www.cardmarket.com/fr/Pokemon/Products?idProduct=${Number(id)}`;
+const cardmarketLink = (id, label = 'Voir la fiche sur Cardmarket') => `<a href="${cardmarketUrl(id)}" target="_blank" rel="noopener">${label}</a>`;
+
 // Détail des prix Cardmarket du jour sur la fiche (chargé après l'affichage)
 async function showCardmarketStats(i) {
   const el = document.getElementById('cmstats');
   if (!el) return;
-  let rows = null, title = '', note = '';
+  let rows = null, title = '', note = '', cmId = i.cardmarket_id;
   if (i.tcgdex_id && i.category !== 'scelle') {
     const card = await fetchCard(i.tcgdex_id).catch(() => null);
+    cmId ??= card?.pricing?.cardmarket?.idProduct;
     const s = cardPriceStats(card?.pricing?.cardmarket, i.variant);
     if (!s) return;
     title = `Prix Cardmarket du jour${i.variant && i.variant !== 'normal' && i.variant !== 'holo' ? ` (${VARIANTS[i.variant] ?? i.variant})` : ''}`;
@@ -1018,7 +1023,8 @@ async function showCardmarketStats(i) {
   }
   if (!rows || !document.body.contains(el)) return;
   el.innerHTML = `<h2>${title}</h2><div class="card"><table class="simple">${rows.map(([l, v]) => `<tr><td>${l}</td><td class="num">${eur(v)}</td></tr>`).join('')}</table>
-    <p class="muted small" style="margin:8px 0 0">${note}${i.price_adjust ? ` Ton ajustement (${fmtAdjust(Number(i.price_adjust))}) n'est pas appliqué à ce tableau.` : ''}</p></div>`;
+    <p class="muted small" style="margin:8px 0 0">${note}${i.price_adjust ? ` Ton ajustement (${fmtAdjust(Number(i.price_adjust))}) n'est pas appliqué à ce tableau.` : ''}</p>
+    ${cmId ? `<p class="small" style="margin:8px 0 0">${cardmarketLink(cmId)}</p>` : ''}</div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1767,6 +1773,7 @@ async function viewItem(id) {
       ${i.purchase_fees != null ? `<dt>Frais d'achat</dt><dd>${eur(i.purchase_fees)} pour la ligne</dd>` : ''}
       ${cost != null ? `<dt>Coût de revient</dt><dd>${eur(cost)}</dd>` : ''}
       ${i.tcgdex_id ? `<dt>Référence</dt><dd>${esc(i.tcgdex_id)}</dd>` : ''}
+      ${i.cardmarket_id ? `<dt>Fiche Cardmarket</dt><dd>${cardmarketLink(i.cardmarket_id, String(Number(i.cardmarket_id)))}</dd>` : ''}
       ${i.tcgplayer_id ? `<dt>Fiche TCGplayer</dt><dd><a href="https://www.tcgplayer.com/product/${Number(i.tcgplayer_id)}" target="_blank" rel="noopener">${Number(i.tcgplayer_id)}</a></dd>` : ''}
       ${i.notes ? `<dt>Notes</dt><dd>${esc(maskText(i.notes))}</dd>` : ''}
     </dl>
