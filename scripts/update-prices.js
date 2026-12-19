@@ -38,8 +38,10 @@ async function selectAll(path) {
 const today = new Date().toISOString().slice(0, 10);
 
 // Cartes : prix TCGdex. Produits scellés : guide de prix Cardmarket.
+// Une carte qui a aussi un id Cardmarket est suivie par le guide Cardmarket (prix du jour) plutôt que par
+// la moyenne 30 jours de TCGdex : elle garde son lien TCGdex (set, fiche) sans avoir deux prix concurrents.
 const items = await selectAll(
-  'items?select=id,user_id,tcgdex_id,variant&category=eq.carte&tcgdex_id=not.is.null&order=id'
+  'items?select=id,user_id,tcgdex_id,variant&category=eq.carte&tcgdex_id=not.is.null&cardmarket_id=is.null&order=id'
 );
 const sealed = await selectAll('items?select=id,user_id,name,cardmarket_id&cardmarket_id=not.is.null&order=id').catch((e) => {
   console.log(`Scellé ignoré (colonne cardmarket_id absente ? exécuter le bloc 5 du schéma) : ${e.message}`);
