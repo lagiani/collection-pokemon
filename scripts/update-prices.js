@@ -43,7 +43,8 @@ const today = new Date().toISOString().slice(0, 10);
 const items = await selectAll(
   'items?select=id,user_id,tcgdex_id,variant&category=eq.carte&tcgdex_id=not.is.null&cardmarket_id=is.null&order=id'
 );
-const sealed = await selectAll('items?select=id,user_id,name,cardmarket_id&cardmarket_id=not.is.null&order=id').catch((e) => {
+// Les gradées peuvent avoir un id Cardmarket (lien vers la carte brute) mais gardent leur prix PSA ou manuel
+const sealed = await selectAll('items?select=id,user_id,name,cardmarket_id&cardmarket_id=not.is.null&category=neq.gradee&order=id').catch((e) => {
   console.log(`Scellé ignoré (colonne cardmarket_id absente ? exécuter le bloc 5 du schéma) : ${e.message}`);
   return [];
 });

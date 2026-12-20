@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 49;
+const APP_VERSION = 50;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1773,7 +1773,7 @@ async function viewItem(id) {
       ${i.purchase_fees != null ? `<dt>Frais d'achat</dt><dd>${eur(i.purchase_fees)} pour la ligne</dd>` : ''}
       ${cost != null ? `<dt>Coût de revient</dt><dd>${eur(cost)}</dd>` : ''}
       ${i.tcgdex_id ? `<dt>Référence</dt><dd>${esc(i.tcgdex_id)}</dd>` : ''}
-      ${i.cardmarket_id ? `<dt>Fiche Cardmarket</dt><dd>${cardmarketLink(i.cardmarket_id, String(Number(i.cardmarket_id)))}</dd>` : ''}
+      ${i.cardmarket_id ? `<dt>Fiche Cardmarket${i.category === 'gradee' ? ' (carte non gradée)' : ''}</dt><dd>${cardmarketLink(i.cardmarket_id, String(Number(i.cardmarket_id)))}</dd>` : ''}
       ${i.tcgplayer_id ? `<dt>Fiche TCGplayer</dt><dd><a href="https://www.tcgplayer.com/product/${Number(i.tcgplayer_id)}" target="_blank" rel="noopener">${Number(i.tcgplayer_id)}</a></dd>` : ''}
       ${i.notes ? `<dt>Notes</dt><dd>${esc(maskText(i.notes))}</dd>` : ''}
     </dl>
@@ -2666,7 +2666,9 @@ function importKeys(x) {
     : name ? `n:${name}:${x.note_grade ?? x.grade ?? ''}` : null;
   if (!ref) return null;
   const cat = String(x.categorie ?? x.category ?? 'carte').toLowerCase().replace('gradée', 'gradee').replace('scellé', 'scelle');
-  const base = [cat, ref, String(x.langue ?? x.language ?? 'FR').toUpperCase()].join('|');
+  // Gradées : la note fait partie de la clé, quelle que soit la référence (deux notes = deux objets différents)
+  const grade = cat === 'gradee' ? `${x.gradeur ?? x.grader ?? ''}:${x.note_grade ?? x.grade ?? ''}` : '';
+  const base = [cat, ref, String(x.langue ?? x.language ?? 'FR').toUpperCase(), grade].join('|');
   const variant = x.variante ?? x.variant;
   return { base, full: variant ? `${base}|${variant}` : null };
 }
