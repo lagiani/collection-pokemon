@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 64;
+const APP_VERSION = 65;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -477,6 +477,10 @@ async function viewDashboard() {
         <div class="label">Variations ›</div>
         <div class="val">…</div>
         <div class="sub">&gt; ${ALERT.pct} % en ${ALERT.days} j</div></a>
+      <div class="tile" id="trendtile" title="Effet du marché sur 30 jours : variation de prix de ce que tu possédais déjà il y a 30 jours (achats et ventes de la période exclus)">
+        <div class="label">Marché 30 j</div>
+        <div class="val">…</div>
+        <div class="sub">&nbsp;</div></div>
     </div>
     <div id="alerts" hidden></div>
     ${stale.length ? `<details class="card reminder">
@@ -493,12 +497,13 @@ async function viewDashboard() {
     <h2>Ce qui bouge</h2>
     <div class="seg" id="moves-range">${Object.keys(MOVE_RANGES).map((r) => `<button aria-pressed="${r === currentMove}">${r}</button>`).join('')}</div>
     <div id="moves"><p class="muted small">Chargement…</p></div>
-    <details class="card fold"><summary><strong>Les plus précieux</strong><span class="muted small">${top.length} élément${top.length > 1 ? 's' : ''}</span></summary>
+    <details class="card fold"><summary><strong>Mes objets les plus chers</strong><span class="muted small">${top.length} élément${top.length > 1 ? 's' : ''}</span></summary>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}</details>
     <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>
     <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p>`;
   hydrateThumbs();
   showAlerts(items);
+  showTrend(items, total);
   showWishSummary();
   showOppSummary();
   document.getElementById('vartile').addEventListener('click', (e) => {
@@ -582,6 +587,22 @@ async function showMoves(items) {
     ${up.length ? `<details class="card fold"><summary><strong>Hausses</strong><span class="small up">${up.length} élément${up.length > 1 ? 's' : ''}</span></summary><ul class="list moves">${up.map(row).join('')}</ul></details>` : ''}
     ${down.length ? `<details class="card fold"><summary><strong>Baisses</strong><span class="small down">${down.length} élément${down.length > 1 ? 's' : ''}</span></summary><ul class="list moves">${down.map(row).join('')}</ul></details>` : ''}`
     : `<p class="muted small">Aucune variation depuis le ${frDate(ref)}.</p>`;
+}
+
+// Tuile « Marché 30 j » : variation de valeur due aux prix seuls (mêmes règles que « Ce qui bouge »)
+async function showTrend(items, total) {
+  const el = document.getElementById('trendtile');
+  if (!el) return;
+  let hist;
+  try { hist = await loadHistory(); } catch { el.querySelector('.val').textContent = '—'; return; }
+  const { moves } = computeMoves(items, hist, 30);
+  if (!document.body.contains(el)) return;
+  if (!moves) { el.querySelector('.val').textContent = '—'; el.querySelector('.sub').textContent = 'pas encore d\'historique'; return; }
+  const net = moves.reduce((s, m) => s + m.delta, 0);
+  const base = total - net;
+  el.querySelector('.val').className = `val ${net >= 0 ? 'up' : 'down'}`;
+  el.querySelector('.val').textContent = signed0(net);
+  el.querySelector('.sub').textContent = base > 0 ? `${net >= 0 ? '+' : ''}${(100 * net / base).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %` : '';
 }
 
 // Alertes : seuils dans prix.js (ALERT)
