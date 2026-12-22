@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 72;
+const APP_VERSION = 73;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1259,6 +1259,7 @@ async function getSetDetails(set, onProgress) {
           v: ['normal', 'holo', 'reverse'].filter((k) => v[k]),
           p: pickPrice(cm, 'normal')?.value ?? null,
           pr: v.reverse ? pickPrice(cm, 'reverse')?.value ?? null : null,
+          cm: Number.isInteger(cm?.idProduct) ? cm.idProduct : (d.variants_detailed ?? []).map((x) => x.thirdParty?.cardmarket).find(Number.isInteger) ?? null,
         };
       }
       onProgress?.(++done, set.cards.length);
@@ -1368,7 +1369,13 @@ async function viewSet(key) {
           ].filter(Boolean))];
           const img = urls.length ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" onerror="imgNext(this)" data-alt="${esc(urls.slice(1).join(' '))}" src="${esc(urls[0])}">` : '<div class="noimg">Pas d\'image</div>';
           const cap = `<div class="cap">${esc(c.localId)} · ${esc(c.name)}${variant ? ` <span class="muted">(${VARIANT_SHORT[variant]})</span>` : ''}${details ? `<br><strong>${price != null ? eur(price) : 'sans prix'}</strong>` : ''}</div>`;
-          return tab === 'have' ? `<a href="#/item/${st.mine.get(c.id).itemId}">${img}${cap}</a>` : `<a class="missing" href="#/ajouter/${encodeURIComponent(c.id + (variant ? '|' + variant : ''))}" title="Ajouter cette carte">${img}${cap}</a>`;
+          if (tab === 'have') return `<a href="#/item/${st.mine.get(c.id).itemId}">${img}${cap}</a>`;
+          // Manquante : touche la carte pour l'ajouter, lien Cardmarket pour l'acheter
+          // (fiche exacte si TCGdex la connaît, sinon recherche par nom)
+          const cmId = details?.[c.id]?.cm;
+          const cmHref = cmId ? cardmarketUrl(cmId) : `https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(c.name)}`;
+          return `<div class="missing"><a class="add" href="#/ajouter/${encodeURIComponent(c.id + (variant ? '|' + variant : ''))}" title="Ajouter cette carte">${img}${cap}</a>
+            <a class="cmlink small" href="${esc(cmHref)}" target="_blank" rel="noopener">${cmId ? 'Cardmarket ›' : 'Chercher sur Cardmarket ›'}</a></div>`;
         }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Rien d\'acquis pour l\'instant.' : 'Rien ne manque : complet !'}</p>`}`;
     }).join('');
   };
