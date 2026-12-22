@@ -21,6 +21,11 @@ const OUT = path.join(DATA, 'cartes-decotes.json');
 // Correspondances déjà trouvées (extension Cardmarket <-> set TCGdex, carte Cardmarket <-> carte TCGdex), gardées d'un jour à l'autre
 const CACHE = path.join(DATA, 'cartes-correspondances.json');
 
+// Corrections à la main, vérifiées sur la fiche Cardmarket :
+// cartes d'une autre langue rangées dans une extension japonaise (Cardmarket y mêle des promos coréennes)
+const EXCLUDE = new Set([824122 /* Métamorph SV-P 173, coréen */]);
+// photos absentes de TCGdex et de TCGplayer, prises sur la fiche Cardmarket : data/img/cartes/<idProduct>.jpg
+const LOCAL_IMG = new Set([567901 /* Cryptéro BW8s 057 */]);
 const RULES = { min: 0.15, max: 0.6, priceMin: 30, lowMin: 0.4, keep: 80, lookupBudget: 3000 };
 
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -107,7 +112,7 @@ async function main() {
   try { await tcgplayerMapping(catalog, deals, byExp, cache, today, retry); } catch (e) { console.log(`Séries TCGplayer indisponibles : ${e.message}`); }
 
   // Seules les cartes d'extensions anglaises (internationales) ou japonaises reliées sont gardées
-  const inLang = deals.filter((d) => byExp.has(d.p.idExpansion));
+  const inLang = deals.filter((d) => byExp.has(d.p.idExpansion) && !EXCLUDE.has(d.p.idProduct));
   const kept = inLang.slice(0, RULES.keep);
 
   // 3. Carte TCGdex correspondante (numéro, image) : par le nom dans le set anglais, sinon carte par carte (japonais)
@@ -213,7 +218,7 @@ async function main() {
   const rows = [];
   for (const d of kept) {
     const c = cache.cards[d.p.idProduct];
-    const img = c?.[4] ?? (cache.img[d.p.idProduct]?.startsWith('http') ? cache.img[d.p.idProduct] : null);
+    const img = (LOCAL_IMG.has(d.p.idProduct) ? `data/img/cartes/${d.p.idProduct}.jpg` : null) ?? c?.[4] ?? (cache.img[d.p.idProduct]?.startsWith('http') ? cache.img[d.p.idProduct] : null);
     const r2 = (v) => Math.round(v * 100) / 100;
     // [idProduct, nom Cardmarket, langue (en/ja/null), extension, numéro, image TCGdex, moy. 1 j, moy. 7 j, moy. 30 j, tendance, plus bas]
     rows.push([d.p.idProduct, d.p.name, c?.[0] ?? byExp.get(d.p.idExpansion)?.split('/')[0] ?? null,
