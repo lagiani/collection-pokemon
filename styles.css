@@ -135,8 +135,8 @@ dl.facts dd { margin: 0; }
 
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
-.chart .grid line { stroke: var(--line); stroke-width: 1; }
-.chart .axis text { fill: var(--ink-2); font-size: 11px; }
+.chart .grid line { stroke: var(--ink-2); stroke-opacity: .35; stroke-width: 1; }
+.chart .axis text { fill: var(--ink); font-size: 19px; font-weight: 500; }
 .chart .series { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .area { fill: var(--series); opacity: .08; }
 .chart .cross { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; }

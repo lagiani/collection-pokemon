@@ -1,7 +1,7 @@
 // Courbe d'une seule série (valeur en euros dans le temps), avec repère et
 // info-bulle au survol ou au toucher. Pas de légende : le titre nomme la série.
 
-const W = 640, H = 300, M = { t: 12, r: 12, b: 26, l: 52 };
+const W = 640, H = 300, M = { t: 14, r: 14, b: 38, l: 96 };
 const fmtEur = (n) => document.documentElement.classList.contains('discret') ? '•••• €' : n.toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: n >= 1000 ? 0 : 2 });
 const fmtDate = (d) => new Date(d + 'T00:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
 const fmtDateLong = (d) => new Date(d + 'T00:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -48,8 +48,8 @@ export function lineChart(container, points, { label = 'Valeur', fmt = fmtEur, t
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label} : de ${fmt(points[0].v)} à ${fmt(points[points.length - 1].v)}">
       <g class="grid">${ticks.map((t) => `<line x1="${M.l}" x2="${W - M.r}" y1="${y(t)}" y2="${y(t)}"/>`).join('')}</g>
       <g class="axis">
-        ${ticks.map((t) => `<text x="${M.l - 6}" y="${y(t) + 4}" text-anchor="end">${fmt(t)}</text>`).join('')}
-        ${xTicks.map((d, i) => d ? `<text x="${x(d)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][i]}">${fmtDate(d)}</text>` : '').join('')}
+        ${ticks.map((t) => `<text x="${M.l - 6}" y="${y(t) + 4}" text-anchor="end" dominant-baseline="middle" dy="-4">${fmt(t)}</text>`).join('')}
+        ${xTicks.map((d, i) => d ? `<text x="${x(d)}" y="${H - 8}" text-anchor="${['start', 'middle', 'end'][i]}">${fmtDate(d)}</text>` : '').join('')}
       </g>
       <path class="area" d="${area}"/>
       <path class="series" d="${path}"/>
