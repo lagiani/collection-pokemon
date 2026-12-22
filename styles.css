@@ -169,7 +169,7 @@ table.simple td.num, table.simple th.num { text-align: right; }
   }
 }
 .donut { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 16px; align-items: center; }
-@media (max-width: 480px) { .donut { grid-template-columns: 1fr; } .donut .ring { max-width: 230px; width: 100%; margin: 0 auto; } }
+@media (max-width: 480px) { .donut { grid-template-columns: 1fr; } .donut .ring { max-width: 300px; width: 100%; margin: 0 auto; } }
 .donut svg { width: 100%; height: auto; display: block; }
 .donut .seg { stroke: var(--surface); stroke-width: 2; stroke-linejoin: round; transition: opacity .15s; cursor: pointer; }
 /* Texte central en HTML (et non en texte SVG) : reste lisible même quand le navigateur force le mode sombre */
@@ -290,3 +290,8 @@ table.assur.sum { max-width: 520px; font-size: 14px; }
 .oppsec[open] summary { margin-bottom: 6px; }
 .thumb.logo { background: #fff; padding: 4px; box-sizing: border-box; }
 .thumb.logo img { max-width: 100%; max-height: 100%; object-fit: contain; }
+/* Rubriques repliables de l'accueil (hausses, baisses, plus précieux) */
+details.fold summary { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; cursor: pointer; font-size: 1.05rem; }
+details.fold[open] summary { margin-bottom: 6px; }
+details.fold { margin-bottom: 8px; }
+.tile .val.warn { color: var(--down); }

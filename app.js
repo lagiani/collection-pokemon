@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 61;
+const APP_VERSION = 62;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -452,7 +452,7 @@ async function viewDashboard() {
         ${Object.entries(CATEGORIES).map(([k, l]) => `<a class="tile" href="#/catalogue/${k}"><div class="label">${l} ›</div><div class="val">${eur(byCat[k])}</div></a>`).join('')}
       </div>
     </section>
-    <div class="tiles mini" style="grid-template-columns:repeat(${sold.length ? 4 : 3}, 1fr)">
+    <div class="tiles mini">
       <a class="tile" href="#/vendeurs" title="Plus-value latente sur les éléments dont tu as saisi le prix d'achat, frais inclus, coût des produits scellés ouverts compris ; détail par vendeur">
         <div class="label">Plus-value ›</div>
         <div class="val ${cost > 0 ? (gain >= 0 ? 'up' : 'down') : ''}">${cost > 0 ? signed0(gain) : '—'}</div>
@@ -469,10 +469,16 @@ async function viewDashboard() {
         <div class="label">À compléter ›</div>
         <div class="val">${todoCount(items)}</div>
         <div class="sub">élément${todoCount(items) > 1 ? 's' : ''}</div></a>
+      <a class="tile" href="#/opportunites" id="opptile" title="Produits et cartes nettement sous leur prix habituel">
+        <div class="label">Opportunités ›</div>
+        <div class="val">…</div>
+        <div class="sub">&nbsp;</div></a>
+      <a class="tile" href="#" id="vartile" title="Variations de plus de ${ALERT.pct} % en ${ALERT.days} jours : touche pour afficher la liste">
+        <div class="label">Variations ›</div>
+        <div class="val">…</div>
+        <div class="sub">&gt; ${ALERT.pct} % en ${ALERT.days} j</div></a>
     </div>
-    <a class="card opplink" href="#/opportunites"><strong>Opportunités d'achat ›</strong>
-      <span class="muted small">produits et cartes nettement sous leur prix habituel</span></a>
-    <div id="alerts"></div>
+    <div id="alerts" hidden></div>
     ${stale.length ? `<details class="card reminder">
       <summary><strong>${stale.length} valeur${stale.length > 1 ? 's' : ''} à mettre à jour</strong>
         <span class="muted small">: saisie${stale.length > 1 ? 's' : ''} à la main il y a plus de 3 mois</span></summary>
@@ -487,13 +493,19 @@ async function viewDashboard() {
     <h2>Ce qui bouge</h2>
     <div class="seg" id="moves-range">${Object.keys(MOVE_RANGES).map((r) => `<button aria-pressed="${r === currentMove}">${r}</button>`).join('')}</div>
     <div id="moves"><p class="muted small">Chargement…</p></div>
-    <h2>Les plus précieux</h2>
-    ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}
+    <details class="card fold"><summary><strong>Les plus précieux</strong><span class="muted small">${top.length} élément${top.length > 1 ? 's' : ''}</span></summary>
+    ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}</details>
     <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>
     <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p>`;
   hydrateThumbs();
   showAlerts(items);
   showWishSummary();
+  showOppSummary();
+  document.getElementById('vartile').addEventListener('click', (e) => {
+    e.preventDefault();
+    const el = document.getElementById('alerts');
+    el.hidden = !el.hidden;
+  });
   showLastRun();
 
   const drawDonut = () => donutChart(document.getElementById('donut'), SPLITS[currentSplit](items));
@@ -567,8 +579,8 @@ async function showMoves(items) {
   const net = moves.reduce((s, m) => s + m.delta, 0);
   el.innerHTML = moves.length ? `
     <p class="small">Depuis le ${frDate(ref)} : <strong class="${net >= 0 ? 'up' : 'down'}">${net >= 0 ? '+' : ''}${eur(net)}</strong> sur ${moves.length} élément${moves.length > 1 ? 's' : ''} dont la valeur a changé.</p>
-    ${up.length ? `<h3>Hausses</h3><ul class="list moves">${up.map(row).join('')}</ul>` : ''}
-    ${down.length ? `<h3>Baisses</h3><ul class="list moves">${down.map(row).join('')}</ul>` : ''}`
+    ${up.length ? `<details class="card fold"><summary><strong>Hausses</strong><span class="small up">${up.length} élément${up.length > 1 ? 's' : ''}</span></summary><ul class="list moves">${up.map(row).join('')}</ul></details>` : ''}
+    ${down.length ? `<details class="card fold"><summary><strong>Baisses</strong><span class="small down">${down.length} élément${down.length > 1 ? 's' : ''}</span></summary><ul class="list moves">${down.map(row).join('')}</ul></details>` : ''}`
     : `<p class="muted small">Aucune variation depuis le ${frDate(ref)}.</p>`;
 }
 
@@ -580,9 +592,17 @@ async function showAlerts(items) {
   try { hist = await loadHistory(); } catch { return; }
   const { moves } = computeMoves(items, hist, ALERT.days);
   const hits = (moves ?? []).filter(isAlert).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
-  if (!hits.length || !document.body.contains(el)) return;
-  el.innerHTML = `<details class="card alert"><summary><strong>⚠ ${hits.length} variation${hits.length > 1 ? 's' : ''} de plus de ${ALERT.pct} % en ${ALERT.days} jours</strong></summary>
-    <ul class="list moves">${hits.map(moveRow).join('')}</ul></details>`;
+  if (!document.body.contains(el)) return;
+  // Tuile « Variations » : nombre d'alertes ; la liste s'ouvre en touchant la tuile
+  const tile = document.getElementById('vartile');
+  if (tile) {
+    tile.querySelector('.val').textContent = hits.length;
+    tile.querySelector('.val').className = `val ${hits.length ? 'warn' : ''}`;
+  }
+  el.innerHTML = hits.length
+    ? `<div class="card alert"><strong>⚠ ${hits.length} variation${hits.length > 1 ? 's' : ''} de plus de ${ALERT.pct} % en ${ALERT.days} jours</strong>
+    <ul class="list moves">${hits.map(moveRow).join('')}</ul></div>`
+    : `<div class="card"><p class="muted small">Aucune variation de plus de ${ALERT.pct} % en ${ALERT.days} jours.</p></div>`;
 }
 
 // À compléter : ce qui manque à chaque élément de la collection
@@ -2296,6 +2316,23 @@ async function showLastRun() {
   const notToday = !running && dayKey(at) !== dayKey(now) ? ' · celui d\'aujourd\'hui n\'a pas encore eu lieu (il passe chaque matin)' : '';
   el.classList.toggle('late', !running && (!ok || dayKey(at) !== dayKey(now)));
   el.innerHTML = `Dernier relevé des prix : ${day} à ${time}, ${state}${notToday}${cached ? ' <span class="muted">(hors ligne : dernière information connue)</span>' : ''}`;
+}
+
+// Tuile « Opportunités » : décotes du jour dans le catalogue scellé et le catalogue cartes (calcul léger, sans TCGdex)
+async function showOppSummary() {
+  const el = document.getElementById('opptile');
+  if (!el) return;
+  try {
+    const [cat, deals] = await Promise.all([getSealedCatalog(), fetch('data/cartes-decotes.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => null)]);
+    const sealed = cat.products.filter((p) => p.price >= OPP.sealedMin && sealedOpportunity(p)).length;
+    const cards = deals?.cards?.length ?? 0;
+    if (!document.body.contains(el)) return;
+    el.querySelector('.val').textContent = sealed + cards;
+    el.querySelector('.sub').textContent = `${sealed} sc. · ${cards} cartes`;
+    el.title = `${sealed} produits scellés et ${cards} cartes sous leur prix habituel`;
+  } catch {
+    el.querySelector('.val').textContent = '—';
+  }
 }
 
 async function showWishSummary() {
