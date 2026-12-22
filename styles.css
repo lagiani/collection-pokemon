@@ -42,7 +42,7 @@ body {
   background: var(--bg); border-bottom: 1px solid var(--line);
 }
 .top h1 { font-size: 1.15rem; margin: 0; display: flex; align-items: center; gap: 8px; }
-.top h1 .ball { flex: none; }
+.top h1 .ball { flex: none; width: 28px; height: 28px; display: block; }
 main { max-width: 720px; margin: 0 auto; padding: 16px; }
 
 nav.bottom {
