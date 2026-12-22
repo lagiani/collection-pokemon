@@ -25,7 +25,10 @@ function jaccard(a, b) {
   return inter / (new Set([...x, ...y]).size || 1);
 }
 
-const [fr, en, ptcg] = await Promise.all([fetchJson(`${TCGDEX}/fr/sets`), fetchJson(`${TCGDEX}/en/sets`), fetchJson(PTCG)]);
+const [fr, en, ptcg, series] = await Promise.all([fetchJson(`${TCGDEX}/fr/sets`), fetchJson(`${TCGDEX}/en/sets`), fetchJson(PTCG), fetchJson(`${TCGDEX}/fr/series`)]);
+// Secours : logo McDonald's le plus récent de pokemontcg.io, puis logo de la série TCGdex (ex. Méga-Évolution pour les promos MEP)
+const mcdLogo = ptcg.filter((p) => /^mcd\d+$/.test(p.id) && p.images?.logo).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate))[0]?.images.logo;
+const serieLogo = new Map(series.filter((x) => x.logo).map((x) => [x.id, `${x.logo}.webp`]));
 const enById = new Map(en.map((s) => [s.id, s]));
 const logos = {};
 const missing = [];
@@ -43,7 +46,10 @@ for (const s of fr) {
       .map((p) => ({ p, score: jaccard(p.name, name) })).sort((a, b) => b.score - a.score)[0];
     if (best && best.score >= 0.4) hit = best.p;
   }
-  if (hit?.images?.logo) logos[s.id] = hit.images.logo;
+  if (hit?.images?.logo) { logos[s.id] = hit.images.logo; continue; }
+  const serie = (await fetchJson(`${TCGDEX}/en/sets/${encodeURIComponent(s.id)}`).catch(() => null))?.serie?.id;
+  const fallback = serie === 'mc' ? mcdLogo : serieLogo.get(serie);
+  if (fallback) logos[s.id] = fallback;
   else missing.push(`${s.id} (${name})`);
 }
 

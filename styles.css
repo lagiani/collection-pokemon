@@ -317,8 +317,8 @@ details.fold { margin-bottom: 8px; }
 /* Sets : petites tuiles (logo, nom, % acquis, barre) */
 .settiles { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .settile { display: flex; flex-direction: column; gap: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px; color: inherit; text-decoration: none; min-width: 0; }
-.settile .logo { height: 40px; display: flex; align-items: center; justify-content: center; }
-.setlogo.tile { max-height: 40px; max-width: 100%; margin: 0; }
+.settile .logo { height: 64px; display: flex; align-items: center; justify-content: center; margin: -2px -4px 2px; }
+.setlogo.tile { max-height: 64px; max-width: 100%; width: auto; height: auto; margin: 0; background: none; border: 0; padding: 0; }
 .settile .setname { font-size: .78rem; font-weight: 600; line-height: 1.2; min-height: 2.4em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .settile .pct { font-size: 1.1rem; font-weight: 700; }
 .settile .bar { margin: 0; }
