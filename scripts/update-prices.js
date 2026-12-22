@@ -179,6 +179,22 @@ for (let i = 0; i < rows.length; i += 500) {
 }
 
 console.log(`${rows.length} prix modifiés enregistrés.`);
+
+// Scellé sans extension saisie : extension du catalogue Cardmarket (data/scelle.json, construit juste avant)
+try {
+  const catalog = new Map(JSON.parse(fs.readFileSync('data/scelle.json', 'utf8')).products.map((p) => [p[0], p[4]]));
+  const noSet = await selectAll('items?select=id,cardmarket_id&category=eq.scelle&cardmarket_id=not.is.null&or=(set_name.is.null,set_name.eq.)&order=id');
+  let filled = 0;
+  for (const it of noSet) {
+    const set = catalog.get(Number(it.cardmarket_id));
+    if (!set) continue;
+    const res = await fetch(`${URL}/rest/v1/items?id=eq.${it.id}`, {
+      method: 'PATCH', headers: { ...headers, Prefer: 'return=minimal' }, body: JSON.stringify({ set_name: set }),
+    });
+    if (res.ok) filled++; else console.log(`  Extension non écrite ${it.id} : ${res.status}`);
+  }
+  console.log(`${filled} produit(s) scellé(s) sans extension complété(s) d'après Cardmarket (${noSet.length - filled} sans correspondance).`);
+} catch (e) { console.log(`Extensions du scellé non complétées : ${e.message}`); }
 // Lu par notify.js (même job GitHub Actions)
 fs.writeFileSync('prix-suspects.json', JSON.stringify(suspects));
 console.log(`${withoutPrice} cartes sans prix Cardmarket dans TCGdex.`);
