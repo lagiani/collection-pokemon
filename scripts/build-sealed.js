@@ -109,6 +109,8 @@ export function pastPrices(days = 30) {
 const TP_STOP = new Set(['pokemon', 'the', 'of', 'and', 'tcg', 'card', 'cards', 'sealed', 'set', 'pack', 'xy', 'bw', 'hgss', 'dp']);
 // Produits que l'appariement par le nom ne relie pas : id Cardmarket -> id TCGplayer, vérifiés à la main
 const TP_MANUAL = { 905506: 190360 /* General Mills 2018 Sun & Moon */ };
+// Produits absents de TCGplayer : photo prise sur leur fiche Cardmarket, rangée dans data/img/scelle/<id>.jpg
+const LOCAL_IMG = new Set([287086 /* Platinum Poster Pack */, 829963 /* Adventure Collection Gift Box: Blastoise */]);
 function words(s) {
   const t = s.replace(/[’']/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\bbooster pack\b/g, 'booster').replace(/\b(\d+)[- ]pack\b/g, '$1pack');
@@ -201,7 +203,7 @@ async function main() {
     const ref = past.length ? Math.round(median(past) * 100) / 100 : null;
     // [idProduct, nom Cardmarket, nom français, type, extension FR, prix (moyen de vente, à défaut tendance), plus bas, mots-clés, tendance,
     //  médiane 30 jours, jours relevés, id produit TCGplayer (image), à défaut extension TCGdex (logo)]
-    const tp = TP_MANUAL[p.idProduct] ?? tcgplayerFor(p.name);
+    const tp = LOCAL_IMG.has(p.idProduct) ? `data/img/scelle/${p.idProduct}.jpg` : TP_MANUAL[p.idProduct] ?? tcgplayerFor(p.name);
     const setId = tp ? null : setIds.find(([rx]) => rx.test(p.name))?.[1] ?? null;
     if (tp) withImage++;
     products.push([p.idProduct, p.name, alias === p.name ? '' : alias, CATEGORY_FR[p.categoryName] ?? 'Autre', setFr,

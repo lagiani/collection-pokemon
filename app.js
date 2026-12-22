@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 56;
+const APP_VERSION = 57;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -270,7 +270,7 @@ async function getSealedCatalog() {
   // ref : médiane du prix sur les 30 derniers jours (hors aujourd'hui), refDays : nombre de jours relevés
   // tp : produit TCGplayer du même nom (image) ; setId : extension TCGdex, dont le logo sert d'image à défaut
   const products = data.products.map(([id, en, fr, type, set, price, low, kw, trend, ref, refDays, tp, setId]) => ({ setId,
-    id, en, fr: fr || en, type, set, price, low, trend, ref: ref ?? null, refDays: refDays ?? 0, img: tcgplayerImage(tp), hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
+    id, en, fr: fr || en, type, set, price, low, trend, ref: ref ?? null, refDays: refDays ?? 0, img: typeof tp === 'string' ? tp : tcgplayerImage(tp), hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
   }));
   sealedCatalog = { updated: data.updated, products, byId: new Map(products.map((p) => [p.id, p])) };
   return sealedCatalog;
@@ -2140,7 +2140,8 @@ async function wishPrice(w) {
 const OPP = { min: 0.15, strong: 0.30, sealedMin: 20, cardMin: 5, minDays: 7, catalogMax: 40 };
 // Scellé : prix moyen de vente du jour comparé à la médiane des 30 derniers jours
 function sealedOpportunity(p) {
-  if (!(p?.price > 0) || !(p.ref > 0) || p.refDays < OPP.minDays) return null;
+  // Rien en vente (pas de plus bas prix) : pas d'achat possible, et le prix moyen repose sur de vieilles ventes
+  if (!(p?.price > 0) || !(p.ref > 0) || !(p.low > 0) || p.refDays < OPP.minDays) return null;
   const drop = 1 - p.price / p.ref;
   if (drop < OPP.min || (p.trend ?? p.price) > p.ref * (1 - OPP.min / 2)) return null;
   return { drop, now: p.price, ref: p.ref, nowLabel: 'vente moyenne du jour', refLabel: `médiane des ${p.refDays} derniers relevés`, low: p.low };
