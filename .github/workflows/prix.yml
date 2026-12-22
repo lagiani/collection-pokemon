@@ -31,6 +31,12 @@ jobs:
         continue-on-error: true
         run: node scripts/build-sealed.js
 
+      # Cartes de tout le marché en décote (page Opportunités d'achat)
+      - name: Mettre à jour les cartes en décote
+        id: cartes
+        continue-on-error: true
+        run: node scripts/build-card-deals.js
+
       # Logos des sets pour l'onglet Sets (TCGdex, à défaut pokemontcg.io)
       - name: Mettre à jour les logos des sets
         id: logos
@@ -38,11 +44,11 @@ jobs:
         run: node scripts/build-set-logos.js
 
       - name: Publier le catalogue
-        if: steps.catalogue.outcome == 'success' || steps.logos.outcome == 'success'
+        if: steps.catalogue.outcome == 'success' || steps.logos.outcome == 'success' || steps.cartes.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/scelle.json data/set-logos.json
+          git add data/scelle.json data/set-logos.json data/cartes-decotes.json data/cartes-correspondances.json
           if ! git diff --cached --quiet; then
             git commit -m "Catalogue du scellé : prix du $(date +%F)"
             git push
