@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 52;
+const APP_VERSION = 53;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -267,8 +267,9 @@ async function getSealedCatalog() {
   if (sealedCatalog) return sealedCatalog;
   const data = await (await fetch('data/scelle.json', { cache: 'no-cache' })).json();
   // price : prix moyen de vente Cardmarket, à défaut tendance
-  const products = data.products.map(([id, en, fr, type, set, price, low, kw, trend]) => ({
-    id, en, fr: fr || en, type, set, price, low, trend, hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
+  // ref : médiane du prix sur les 30 derniers jours (hors aujourd'hui), refDays : nombre de jours relevés
+  const products = data.products.map(([id, en, fr, type, set, price, low, kw, trend, ref, refDays]) => ({
+    id, en, fr: fr || en, type, set, price, low, trend, ref: ref ?? null, refDays: refDays ?? 0, hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
   }));
   sealedCatalog = { updated: data.updated, products, byId: new Map(products.map((p) => [p.id, p])) };
   return sealedCatalog;
@@ -326,6 +327,7 @@ const routes = {
   modifier: viewEdit,
   donnees: viewData,
   souhaits: viewWishlist,
+  opportunites: viewOpportunities,
   vendeurs: viewSellers,
   acompleter: viewTodo,
   lot: viewBulk,
@@ -335,7 +337,7 @@ const routes = {
 async function route(keepScroll = false) {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter'].includes(name) ? '' : name === 'lot' ? 'catalogue' : name === 'assurance' ? 'donnees' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter', 'opportunites'].includes(name) ? '' : name === 'lot' ? 'catalogue' : name === 'assurance' ? 'donnees' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
@@ -467,6 +469,8 @@ async function viewDashboard() {
         <div class="val">${todoCount(items)}</div>
         <div class="sub">élément${todoCount(items) > 1 ? 's' : ''}</div></a>
     </div>
+    <a class="card opplink" href="#/opportunites"><strong>Opportunités d'achat ›</strong>
+      <span class="muted small">produits et cartes nettement sous leur prix habituel</span></a>
     <div id="alerts"></div>
     ${stale.length ? `<details class="card reminder">
       <summary><strong>${stale.length} valeur${stale.length > 1 ? 's' : ''} à mettre à jour</strong>
@@ -2128,6 +2132,90 @@ async function wishPrice(w) {
   }
   return wishPrices.get(key);
 }
+// ---------------------------------------------------------------------------
+// Opportunités d'achat : produits et cartes dont le prix du jour est nettement sous leur prix habituel.
+// Signaux à vérifier, pas des conseils : une baisse peut venir d'une réimpression ou d'un engouement retombé.
+// Seuils : décote dès -15 %, forte décote dès -30 % ; la tendance Cardmarket doit confirmer (une vente basse isolée ne suffit pas).
+const OPP = { min: 0.15, strong: 0.30, sealedMin: 20, cardMin: 5, minDays: 7, catalogMax: 40 };
+// Scellé : prix moyen de vente du jour comparé à la médiane des 30 derniers jours
+function sealedOpportunity(p) {
+  if (!(p?.price > 0) || !(p.ref > 0) || p.refDays < OPP.minDays) return null;
+  const drop = 1 - p.price / p.ref;
+  if (drop < OPP.min || (p.trend ?? p.price) > p.ref * (1 - OPP.min / 2)) return null;
+  return { drop, now: p.price, ref: p.ref, nowLabel: 'vente moyenne du jour', refLabel: `médiane des ${p.refDays} derniers relevés`, low: p.low };
+}
+// Cartes : moyenne des ventes sur 7 jours comparée à celle sur 30 jours (TCGdex, guide Cardmarket)
+function cardOpportunity(cardmarket, variant) {
+  const st = cardPriceStats(cardmarket, variant);
+  if (!st?.avg7 || !st?.avg30 || st.avg30 < OPP.cardMin) return null;
+  const drop = 1 - st.avg7 / st.avg30;
+  if (drop < OPP.min || (st.trend ?? st.avg7) > st.avg30 * (1 - OPP.min / 2)) return null;
+  return { drop, now: st.avg7, ref: st.avg30, nowLabel: 'moyenne 7 jours', refLabel: 'moyenne 30 jours', low: st.low };
+}
+// Interroge TCGdex pour plusieurs cartes, 6 à la fois
+async function cardsById(ids) {
+  const out = new Map(), queue = [...new Set(ids)];
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) { const id = queue.shift(); out.set(id, await fetchCard(id, []).catch(() => null)); }
+  }));
+  return out;
+}
+async function viewOpportunities() {
+  app.innerHTML = `<h2>Opportunités d'achat</h2><div id="opps"><p class="muted small">Recherche des décotes…</p></div>`;
+  const [items, cat, wishes] = await Promise.all([loadItems(), getSealedCatalog(), loadWishes().catch(() => [])]);
+  const owned = items.filter((i) => !isOut(i));
+  const ownedSealed = new Set(owned.filter((i) => i.category === 'scelle' && i.cardmarket_id).map((i) => i.cardmarket_id));
+  // Cartes à interroger : souhaits, et cartes possédées d'au moins 5 € (les petites cartes ont des prix trop bruités)
+  const cardIds = [...wishes.filter((w) => w.kind === 'carte' && w.tcgdex_id).map((w) => w.tcgdex_id),
+    ...owned.filter((i) => i.category === 'carte' && i.tcgdex_id && !i.cardmarket_id && Number(i.current?.value) >= OPP.cardMin).map((i) => i.tcgdex_id)];
+  const cards = await cardsById(cardIds);
+  const cardOpp = (id, variant) => cardOpportunity(cards.get(id)?.pricing?.cardmarket, variant);
+  const cmOf = (id, variant) => cards.get(id)?.pricing?.cardmarket?.idProduct;
+
+  const wishRows = wishes.map((w) => {
+    const o = w.kind === 'scelle' ? sealedOpportunity(cat.byId.get(w.cardmarket_id)) : w.tcgdex_id ? cardOpp(w.tcgdex_id, w.variant) : null;
+    return o && { o, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url, cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
+  }).filter(Boolean);
+  const seen = new Set();
+  const ownedRows = owned.map((i) => {
+    const key = i.category === 'scelle' ? `s${i.cardmarket_id}` : `c${i.tcgdex_id}|${i.variant}`;
+    if (seen.has(key)) return null;
+    seen.add(key);
+    const o = i.category === 'scelle' ? (i.cardmarket_id ? sealedOpportunity(cat.byId.get(i.cardmarket_id)) : null)
+      : i.category === 'carte' && i.tcgdex_id && cards.has(i.tcgdex_id) ? cardOpp(i.tcgdex_id, i.variant) : null;
+    return o && { o, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url, href: `#/item/${i.id}`,
+      cm: i.category === 'scelle' ? i.cardmarket_id : cmOf(i.tcgdex_id, i.variant) };
+  }).filter(Boolean);
+  const catRows = cat.products.filter((p) => p.price >= OPP.sealedMin).map((p) => {
+    const o = sealedOpportunity(p);
+    return o && { o, kind: 'Scellé', name: p.fr, sub: [sealedType(p), p.set, ownedSealed.has(p.id) ? 'tu en possèdes' : null].filter(Boolean).join(' · '), cm: p.id };
+  }).filter(Boolean);
+  const byDrop = (a, b) => b.o.drop - a.o.drop;
+  [wishRows, ownedRows, catRows].forEach((r) => r.sort(byDrop));
+
+  const pct = (d) => `−${Math.round(d * 100)} %`;
+  const row = (r) => `<li><div class="wrow">
+      ${r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(r.img))}">` : `<div class="thumb">${r.kind ?? ''}</div>`}
+      <span>${r.href ? `<a class="name" href="${r.href}">${esc(r.name)}</a>` : `<span class="name">${esc(r.name)}</span>`}
+        ${r.sub ? `<br><span class="sub">${esc(r.sub)}</span>` : ''}
+        <br><span class="sub">${eur(r.o.now)} (${r.o.nowLabel}) au lieu de ${eur(r.o.ref)} (${r.o.refLabel})${r.o.low ? ` · plus bas en vente ${eur(r.o.low)}` : ''}</span>
+        ${r.cm ? `<br><span class="small">${cardmarketLink(r.cm)}</span>` : ''}</span>
+      <span class="price"><span class="opp ${r.o.drop >= OPP.strong ? 'strong' : ''}">${pct(r.o.drop)}</span><br><span class="sub">${r.o.drop >= OPP.strong ? 'forte décote' : 'décote'}</span></span>
+    </div></li>`;
+  const section = (title, rows, empty, max = Infinity) => `<h2>${title}</h2>${rows.length
+    ? `<ul class="list">${rows.slice(0, max).map(row).join('')}</ul>${rows.length > max ? `<p class="muted small">Les ${max} plus fortes décotes sur ${rows.length}.</p>` : ''}`
+    : `<p class="muted">${empty}</p>`}`;
+  const refDays = Math.max(0, ...cat.products.map((p) => p.refDays));
+  document.getElementById('opps').innerHTML = `
+    <p class="muted small">Signaux à vérifier, pas des conseils d'achat : une baisse peut venir d'une réimpression, d'un engouement retombé ou d'une vente isolée.
+      Prix Cardmarket toutes langues et tous états confondus. Décote dès ${Math.round(OPP.min * 100)} %, forte décote dès ${Math.round(OPP.strong * 100)} %, confirmée par la tendance Cardmarket.</p>
+    ${section('Ta liste de souhaits', wishRows, wishes.length ? 'Aucun de tes souhaits n\'est en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y ce que tu cherches pour être prévenu ici.')}
+    ${section('Ce que tu possèdes déjà', ownedRows, 'Aucun produit ni aucune carte de ta collection n\'est en décote aujourd\'hui.')}
+    ${section('Catalogue scellé (20 € et plus)', catRows, refDays < OPP.minDays ? `Pas encore assez d'historique (${refDays} relevés, il en faut ${OPP.minDays}).` : 'Aucune décote dans le catalogue aujourd\'hui.', OPP.catalogMax)}
+    <p class="muted small">Scellé : prix moyen de vente du jour comparé à la médiane des 30 derniers jours (historique relevé depuis le 6 décembre 2026, ${refDays} relevés au plus aujourd'hui).
+      Cartes : moyenne des ventes sur 7 jours comparée à celle sur 30 jours, pour tes souhaits et tes cartes d'au moins ${OPP.cardMin} €. Gradées : non couvertes, faute de source de prix pour tout le marché.</p>`;
+}
+
 const WISH_TABLE_MISSING = /wishlist|relation|schema cache|does not exist/i;
 async function loadWishes() {
   const { data, error } = await sb.from('wishlist').select('*').order('created_at', { ascending: false });

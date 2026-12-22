@@ -278,3 +278,11 @@ table.assur.sum { max-width: 520px; font-size: 14px; }
   table.assur tr { break-inside: avoid; }
   table.assur thead { display: table-header-group; }
 }
+
+/* Opportunités d'achat */
+.opplink { display: block; text-decoration: none; color: inherit; margin: 12px 0; }
+.opplink .small { display: block; margin-top: 2px; }
+/* liens dans une ligne d'opportunité : pas la mise en grille des liens de liste */
+.list li .wrow a { display: inline; padding: 0; border: 0; }
+.opp { font-weight: 800; color: var(--accent); }
+.opp.strong { color: var(--up); }
