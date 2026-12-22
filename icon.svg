@@ -1,6 +1,26 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#1d4fb8"/>
-  <rect x="150" y="96" width="212" height="300" rx="22" fill="#fff" transform="rotate(-8 256 246)"/>
-  <rect x="176" y="128" width="160" height="110" rx="10" fill="#f2c230" transform="rotate(-8 256 246)"/>
-  <path d="M188 420h136" stroke="#fff" stroke-width="28" stroke-linecap="round"/>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="38%" r="75%"><stop offset="0" stop-color="#2b3a8f"/><stop offset=".6" stop-color="#18205a"/><stop offset="1" stop-color="#0d1030"/></radialGradient>
+    <radialGradient id="r" cx="38%" cy="28%" r="75%"><stop offset="0" stop-color="#ff6b4a"/><stop offset=".55" stop-color="#e3350d"/><stop offset="1" stop-color="#a81f05"/></radialGradient>
+    <radialGradient id="w" cx="38%" cy="40%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset=".7" stop-color="#e9e9ee"/><stop offset="1" stop-color="#c4c6cc"/></radialGradient>
+    <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#ffd84a" stop-opacity=".45"/><stop offset="1" stop-color="#ffd84a" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="210" fill="url(#glow)"/>
+  <g fill="#ffe680">
+    <path d="M92 118l7 18 18 7-18 7-7 18-7-18-18-7 18-7z"/>
+    <path d="M410 96l5 13 13 5-13 5-5 13-5-13-13-5 13-5z"/>
+    <path d="M418 386l6 15 15 6-15 6-6 15-6-15-15-6 15-6z"/>
+    <path d="M104 392l4 10 10 4-10 4-4 10-4-10-10-4 10-4z"/>
+  </g>
+  <g transform="translate(256 256) rotate(-14) translate(-256 -256)">
+    <circle cx="256" cy="256" r="150" fill="#1b1c22"/>
+    <path d="M118 256a138 138 0 0 1 276 0z" fill="url(#r)"/>
+    <path d="M118 256a138 138 0 0 0 276 0z" fill="url(#w)"/>
+    <rect x="112" y="241" width="288" height="30" fill="#1b1c22"/>
+    <circle cx="256" cy="256" r="50" fill="#1b1c22"/>
+    <circle cx="256" cy="256" r="33" fill="url(#w)"/>
+    <circle cx="256" cy="256" r="17" fill="none" stroke="#b9bcc3" stroke-width="5"/>
+    <ellipse cx="200" cy="168" rx="38" ry="18" fill="#fff" opacity=".35" transform="rotate(-30 200 168)"/>
+  </g>
 </svg>
