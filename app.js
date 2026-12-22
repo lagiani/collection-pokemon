@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 78;
+const APP_VERSION = 79;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1169,7 +1169,11 @@ async function getSetLogos() {
   if (!setLogos) setLogos = fetch('data/set-logos.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}));
   return setLogos;
 }
-const logoImg = (url, cls = 'setlogo') => (url ? `<img class="${cls}" loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(url)}">` : '');
+// Logo de set : une ou plusieurs adresses séparées par une espace (secours si la première ne répond pas)
+const logoImg = (url, cls = 'setlogo') => {
+  const [first, ...alt] = String(url ?? '').split(' ').filter(Boolean);
+  return first ? `<img class="${cls}" loading="lazy" referrerpolicy="no-referrer" alt="" onerror="if (this.dataset.alt) { const a = this.dataset.alt.split(' '); this.src = a.shift(); this.dataset.alt = a.join(' '); } else this.remove()" data-alt="${esc(alt.join(' '))}" src="${esc(first)}">` : '';
+};
 const fmtPct = (n) => `${n.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`;
 // Date d'acquisition : date d'achat, à défaut date d'ajout dans l'appli
 const acquiredOn = (i) => i.purchase_date || i.created_at.slice(0, 10);

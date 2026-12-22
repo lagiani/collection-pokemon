@@ -27,7 +27,8 @@ function jaccard(a, b) {
 
 const [fr, en, ptcg, series] = await Promise.all([fetchJson(`${TCGDEX}/fr/sets`), fetchJson(`${TCGDEX}/en/sets`), fetchJson(PTCG), fetchJson(`${TCGDEX}/fr/series`)]);
 // Secours : logo McDonald's le plus récent de pokemontcg.io, puis logo de la série TCGdex (ex. Méga-Évolution pour les promos MEP)
-const mcdLogo = ptcg.filter((p) => /^mcd\d+$/.test(p.id) && p.images?.logo).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate))[0]?.images.logo;
+// (McDonald's 2017 : logo aux arches, sans le thème d'une année comme « Match Battle » en 2022)
+const mcdLogo = ptcg.find((p) => p.id === 'mcd17')?.images?.logo;
 const serieLogo = new Map(series.filter((x) => x.logo).map((x) => [x.id, `${x.logo}.webp`]));
 const enById = new Map(en.map((s) => [s.id, s]));
 const logos = {};
@@ -47,8 +48,11 @@ for (const s of fr) {
     if (best && best.score >= 0.4) hit = best.p;
   }
   if (hit?.images?.logo) { logos[s.id] = hit.images.logo; continue; }
-  const serie = (await fetchJson(`${TCGDEX}/en/sets/${encodeURIComponent(s.id)}`).catch(() => null))?.serie?.id;
-  const fallback = serie === 'mc' ? mcdLogo : serieLogo.get(serie);
+  const serie = (await fetchJson(`${TCGDEX}/en/sets/${encodeURIComponent(s.id)}`).catch(() => null))?.serie?.id
+    ?? (await fetchJson(`${TCGDEX}/fr/sets/${encodeURIComponent(s.id)}`).catch(() => null))?.serie?.id;
+  // Kits du dresseur (série « tk » sans logo) : logo de leur époque, lu dans l'identifiant (tk-sm-r : Soleil et Lune)
+  const tkEra = { dp: 'dp', hs: 'hgss', bw: 'bw', xy: 'xy', sm: 'sm' }[/^tk-([a-z]+)-/.exec(s.id)?.[1]];
+  const fallback = serie === 'mc' ? mcdLogo : serieLogo.get(serie) ?? serieLogo.get(tkEra);
   if (fallback) logos[s.id] = fallback;
   else missing.push(`${s.id} (${name})`);
 }
@@ -59,6 +63,14 @@ for (const e of en) {
   if (e.logo) { logos[e.id] = `${e.logo}.webp`; continue; }
   const hit = ptcg.find((p) => same(p.name, e.name));
   if (hit?.images?.logo) logos[e.id] = hit.images.logo;
+}
+
+// Logo de secours de pokemontcg.io pour les sets déjà couverts par TCGdex (certains logos TCGdex annoncés
+// n'existent pas sur leur serveur, ex. Nuit Noire) : ajouté après une espace, essayé si le premier échoue
+for (const s of fr) {
+  const name = enById.get(s.id)?.name;
+  const hit = name && ptcg.find((p) => same(p.name, name));
+  if (logos[s.id] && hit?.images?.logo && !logos[s.id].includes(hit.images.logo)) logos[s.id] += ` ${hit.images.logo}`;
 }
 
 // Sets japonais : TCGdex n'a aucun logo japonais. On affiche celui du set international équivalent
