@@ -137,7 +137,7 @@ if (sealed.length) {
     if (why) {
       rows.push({ item_id: item.id, user_id: item.user_id, date: today, value: kept, low: null, avg30: null, source: 'manuel' });
       suspects.push({ name: item.name, why, value: price.value, low: price.low, kept });
-      console.log(`  Prix suspect (${why}) ignoré : ${item.name} ${price.value} € (offre min ${price.low} €), on garde ${kept} €`);
+      console.log(`  Prix suspect (${why}) ignoré pour l'objet ${item.id}`);
     }
   }
   console.log(`${sealed.length} produits scellés suivis, ${sealedWithout} sans prix Cardmarket, ${suspects.length} prix suspect(s) écarté(s).`);

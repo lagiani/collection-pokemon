@@ -83,7 +83,7 @@ if (wishes.length) {
       if (w.kind === 'scelle') price = sealed.get(w.cardmarket_id) ?? null;
       else if (w.tcgdex_id) price = pickPrice((await fetchCard(w.tcgdex_id)).pricing?.cardmarket, w.variant)?.value ?? null;
     } catch (e) {
-      console.log(`${w.name} : prix indisponible (${e.message})`);
+      console.log(`Souhait ${w.id} : prix indisponible (${e.message})`);
       continue;
     }
     if (price == null) continue;
@@ -93,7 +93,7 @@ if (wishes.length) {
       const res = await fetchRetry(`${SB_URL}/rest/v1/wishlist?id=eq.${encodeURIComponent(w.id)}`, {
         method: 'PATCH', headers: { ...headers, Prefer: 'return=minimal' }, body: JSON.stringify({ notified: hit }),
       });
-      if (!res.ok) console.log(`${w.name} : état non enregistré (${res.status})`);
+      if (!res.ok) console.log(`Souhait ${w.id} : état non enregistré (${res.status})`);
     }
   }
 }
@@ -122,7 +122,7 @@ const MAX = 12;
 const message = lines.slice(0, MAX).join('\n') + (lines.length > MAX ? `\n… et ${lines.length - MAX} autre(s) dans l'application` : '');
 const title = `Collection Pokémon : ${lines.length} nouveauté${lines.length > 1 ? 's' : ''}`;
 if (DRY) {
-  console.log(`[essai, rien envoyé]\n${title}\n${message}`);
+  console.log(`[essai, rien envoyé] ${lines.length} ligne(s) (contenu non affiché : journaux publics)`);
   process.exit(0);
 }
 // Publication JSON (accepte les accents, contrairement aux en-têtes HTTP)
