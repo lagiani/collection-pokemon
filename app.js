@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 75;
+const APP_VERSION = 76;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1231,8 +1231,12 @@ async function viewSets() {
   if (!el) return;
   el.innerHTML = `
     <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
-    ${entries.map((e) => `<a class="setrow card" href="#/set/${encodeURIComponent(e.key)}">
-      ${logoImg(logos[e.sets[0].id])}<div class="setname">${esc(e.name)}${e.sub ? `<br><span class="small muted">${esc(e.sub)}</span>` : ''}</div>${progress(e)}</a>`).join('')}
+    <div class="settiles">${entries.map((e) => `<a class="settile${e.pct >= 100 ? ' done' : ''}" href="#/set/${encodeURIComponent(e.key)}" title="${esc(e.name)}${e.sub ? ` (${esc(e.sub)})` : ''} : ${e.have} / ${e.total} cartes">
+      <div class="logo">${logoImg(logos[e.sets[0].id], 'setlogo tile')}</div>
+      <div class="setname">${esc(e.name)}</div>
+      <div class="pct">${fmtPct(e.pct)}</div>
+      <div class="bar" role="img" aria-label="${fmtPct(e.pct)} acquis"><span style="width:${e.pct.toFixed(2)}%"></span></div>
+      <div class="cnt small muted">${e.have} / ${e.total}</div></a>`).join('')}</div>
     ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (${offlineSince || !navigator.onLine ? 'hors ligne : jamais ouverts avec du réseau sur ce téléphone' : 'TCGdex ne répond pas'}) : recharge la page${offlineSince || !navigator.onLine ? ' une fois le réseau revenu' : ''}.</p>` : ''}`;
 }
 
