@@ -116,11 +116,12 @@ export function donutChart(container, slices, { centerLabel = 'Total' } = {}) {
 
   container.innerHTML = `
     <div class="donut">
-      <svg viewBox="0 0 ${S} ${S}" role="img" aria-label="Répartition : ${escH(arcs.map((d) => `${d.label} ${pct(d.value)}`).join(', '))}">
-        ${arcs.map((d, i) => `<path d="${d.path}" fill="${d.color}" data-i="${i}" fill-rule="evenodd" class="seg"/>`).join('')}
-        <text x="${C}" y="${C - 6}" text-anchor="middle" class="c-label">${centerLabel}</text>
-        <text x="${C}" y="${C + 18}" text-anchor="middle" class="c-value">${fmtEur(total)}</text>
-      </svg>
+      <div class="ring">
+        <svg viewBox="0 0 ${S} ${S}" role="img" aria-label="Répartition : ${escH(arcs.map((d) => `${d.label} ${pct(d.value)}`).join(', '))}">
+          ${arcs.map((d, i) => `<path d="${d.path}" fill="${d.color}" data-i="${i}" fill-rule="evenodd" class="seg"/>`).join('')}
+        </svg>
+        <div class="center" aria-hidden="true"><span class="c-label">${centerLabel}</span><span class="c-value">${fmtEur(total)}</span></div>
+      </div>
       <ul class="legend">${arcs.map((d, i) => `
         <li data-i="${i}"><span class="sw" style="background:${d.color}"></span><span class="lab">${escH(d.label)}</span>
           <span class="v">${fmtEur(d.value)}</span><span class="p">${pct(d.value)}</span></li>`).join('')}
@@ -128,7 +129,7 @@ export function donutChart(container, slices, { centerLabel = 'Total' } = {}) {
     </div>`;
 
   const svg = container.querySelector('svg');
-  const lab = svg.querySelector('.c-label'), val = svg.querySelector('.c-value');
+  const lab = container.querySelector('.c-label'), val = container.querySelector('.c-value');
   const focus = (i) => {
     container.querySelectorAll('[data-i]').forEach((el) => el.classList.toggle('dim', i != null && Number(el.dataset.i) !== i));
     if (i == null) { lab.textContent = centerLabel; val.textContent = fmtEur(total); return; }
