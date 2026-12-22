@@ -23,9 +23,9 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 60;
+const APP_VERSION = 61;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
-const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', cosmos: 'Holo cosmos', firstEdition: '1re édition' };
+const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
 const FLAGS = { FR: '🇫🇷', EN: '🇬🇧', JP: '🇯🇵', DE: '🇩🇪', IT: '🇮🇹', ES: '🇪🇸', CN: '🇨🇳', KR: '🇰🇷', Autre: '🏳️' };
 const flag = (lang) => `<span class="flag" role="img" title="${esc(lang ?? 'FR')}" aria-label="${esc(lang ?? 'FR')}">${FLAGS[lang ?? 'FR'] ?? FLAGS.Autre}</span>`;
@@ -1424,8 +1424,8 @@ async function showItemForm(body, item, card = null) {
   const editing = Boolean(item.id);
   const tcgId = card?.id ?? item.tcgdex_id ?? null;
   const variants = card ? Object.entries(card.variants ?? {}).filter(([, ok]) => ok).map(([k]) => k) : [];
-  // Holo cosmos (blisters, coffrets) : jamais listée par TCGdex, toujours proposée
-  const variantList = variants.length ? [...variants, 'cosmos'] : Object.keys(VARIANTS);
+  // Holo cosmos (illustration et bords à paillettes : blisters, coffrets, promos) : jamais listée par TCGdex, toujours proposée
+  const variantList = variants.length ? [...variants, 'holo cosmos'] : Object.keys(VARIANTS);
   const openings = cat === 'scelle' ? [] : (await loadItems().catch(() => [])).filter((x) => x.category === 'scelle' && isOpened(x))
     .sort((a, b) => b.opened_date.localeCompare(a.opened_date) || a.name.localeCompare(b.name, 'fr'));
   const tpImg = card ? tcgplayerImage((card.variants_detailed ?? []).find((v) => v.thirdParty?.tcgplayer)?.thirdParty.tcgplayer) : null;
