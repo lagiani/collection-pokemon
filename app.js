@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 73;
+const APP_VERSION = 74;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1609,11 +1609,15 @@ async function showItemForm(body, item, card = null) {
   if (autoPriced) {
     const preview = document.getElementById('pricepreview');
     const fullCard = card ?? (await fetchCard(tcgId).catch(() => null));
+    // Lien pour acheter la carte : fiche Cardmarket exacte si TCGdex la connaît, sinon recherche par nom
+    const cmId = [fullCard?.pricing?.cardmarket?.idProduct, ...(fullCard?.variants_detailed ?? []).map((x) => x.thirdParty?.cardmarket)].find(Number.isInteger);
+    const cmName = fullCard?.name ?? form.name?.value ?? '';
+    const cmLine = `<br><a href="${esc(cmId ? cardmarketUrl(cmId) : `https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(cmName)}`)}" target="_blank" rel="noopener">${cmId ? 'Voir la carte sur Cardmarket ›' : 'Chercher la carte sur Cardmarket ›'}</a>`;
     const update = () => {
       livePrice = pickPrice(fullCard?.pricing?.cardmarket, form.variant?.value);
-      preview.innerHTML = livePrice
+      preview.innerHTML = (livePrice
         ? `Prix Cardmarket (${esc(VARIANTS[form.variant?.value] ?? '')}) : <strong>${eur(livePrice.value)}</strong> moyenne des ventes 30 j · ${eur(livePrice.low)} plus bas`
-        : 'Pas de prix Cardmarket pour cette variante : ajoute une valeur manuelle depuis la fiche.';
+        : 'Pas de prix Cardmarket pour cette variante : ajoute une valeur manuelle depuis la fiche.') + (cmId || cmName ? cmLine : '');
     };
     form.variant?.addEventListener('change', update);
     update();
