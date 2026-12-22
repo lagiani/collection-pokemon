@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 65;
+const APP_VERSION = 66;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -439,6 +439,15 @@ async function viewDashboard() {
   cost += openedCost;
   const gain = costCovered - cost;
   const stale = items.filter((i) => i.current && staleNote(i)).sort((a, b) => (a.current?.date ?? '') .localeCompare(b.current?.date ?? ''));
+  // Classement des extensions : valeur détenue par extension (objets sans extension renseignée exclus)
+  const bySet = new Map();
+  for (const i of items) {
+    if (!i.current || !i.set_name) continue;
+    const s = bySet.get(i.set_name) ?? { name: i.set_name, value: 0, n: 0 };
+    s.value += i.quantity * Number(i.current.value); s.n += i.quantity;
+    bySet.set(i.set_name, s);
+  }
+  const sets = [...bySet.values()].sort((a, b) => b.value - a.value).slice(0, 10);
   const top = items.filter((i) => i.current).sort((a, b) => b.current.value * b.quantity - a.current.value * a.quantity).slice(0, 5);
 
   app.innerHTML = `
@@ -497,8 +506,10 @@ async function viewDashboard() {
     <h2>Ce qui bouge</h2>
     <div class="seg" id="moves-range">${Object.keys(MOVE_RANGES).map((r) => `<button aria-pressed="${r === currentMove}">${r}</button>`).join('')}</div>
     <div id="moves"><p class="muted small">Chargement…</p></div>
-    <details class="card fold"><summary><strong>Mes objets les plus chers</strong><span class="muted small">${top.length} élément${top.length > 1 ? 's' : ''}</span></summary>
+    <details class="card fold"><summary><strong>Top 5</strong><span class="muted small">${top.length} élément${top.length > 1 ? 's' : ''}</span></summary>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}</details>
+    ${sets.length ? `<details class="card fold"><summary><strong>Top extensions</strong><span class="muted small">${sets.length} extension${sets.length > 1 ? 's' : ''}</span></summary>
+    <ol class="setrank">${sets.map((s) => `<li><span class="name">${esc(s.name)}</span><span class="v">${eur0(s.value)}</span><span class="muted small">${s.n} objet${s.n > 1 ? 's' : ''}</span></li>`).join('')}</ol></details>` : ''}
     <p class="muted small">Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p>
     <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p>`;
   hydrateThumbs();
