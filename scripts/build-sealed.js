@@ -105,7 +105,10 @@ export function pastPrices(days = 30) {
 // Images : le catalogue Cardmarket n'en fournit pas. On relie chaque produit au produit scellé TCGplayer
 // du même nom (tcgcsv.com, miroir public du catalogue TCGplayer), dont l'image est publique.
 // Appariement par mots communs ; il faut les mêmes nombres (années, nombre de boosters) et un écart net avec le 2e candidat.
-const TP_STOP = new Set(['pokemon', 'the', 'of', 'and', 'tcg', 'card', 'cards', 'sealed', 'set', 'pack']);
+// xy, bw… : TCGplayer préfixe les anciennes extensions de leur série (« XY BREAKthrough »), pas Cardmarket
+const TP_STOP = new Set(['pokemon', 'the', 'of', 'and', 'tcg', 'card', 'cards', 'sealed', 'set', 'pack', 'xy', 'bw', 'hgss', 'dp']);
+// Produits que l'appariement par le nom ne relie pas : id Cardmarket -> id TCGplayer, vérifiés à la main
+const TP_MANUAL = { 905506: 190360 /* General Mills 2018 Sun & Moon */ };
 function words(s) {
   const t = s.replace(/[’']/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\bbooster pack\b/g, 'booster').replace(/\b(\d+)[- ]pack\b/g, '$1pack');
@@ -114,11 +117,13 @@ function words(s) {
 }
 async function tcgplayerSealed() {
   const opts = { headers: { 'User-Agent': 'collection-pokemon' } };
-  const groups = (await fetchJson('https://tcgcsv.com/tcgplayer/3/groups', opts)).results;
+  // 3 = Pokémon (anglais), 85 = Pokémon Japon
+  const groups = (await Promise.all([3, 85].map((c) => fetchJson(`https://tcgcsv.com/tcgplayer/${c}/groups`, opts)
+    .then((d) => d.results.map((g) => ({ ...g, cat: c })))))).flat();
   const out = [];
   for (let k = 0; k < groups.length; k += 8) {
     const lists = await Promise.all(groups.slice(k, k + 8).map((g) =>
-      fetchJson(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/products`, opts).then((d) => d.results).catch(() => [])));
+      fetchJson(`https://tcgcsv.com/tcgplayer/${g.cat}/${g.groupId}/products`, opts).then((d) => d.results).catch(() => [])));
     for (const p of lists.flat()) {
       // Les cartes ont un numéro ou une rareté ; le reste est du scellé
       if ((p.extendedData ?? []).some((e) => e.name === 'Number' || e.name === 'Rarity')) continue;
@@ -160,6 +165,9 @@ async function main() {
   const names = JSON.parse(fs.readFileSync(path.join(path.dirname(OUT), 'noms-pokemon.json'), 'utf8'));
   const nameRx = new RegExp(`(^|[^\\w])(${Object.keys(names).sort((a, b) => b.length - a.length).map(escapeRx).join('|')})(?=$|[^\\w])`, 'g');
 
+  // Extension TCGdex du produit (toutes, y compris celles au nom identique en français) : son logo sert d'image à défaut
+  const setIds = (await fetchJson(`${TCGDEX}/en/sets`).catch(() => [])).filter((s) => s.name?.length >= 4)
+    .sort((a, b) => b.name.length - a.name.length).map((s) => [new RegExp(`(^|[^\\w])${escapeRx(s.name)}(?=$|[^\\w])`, 'i'), s.id]);
   const setRx = sets.map(([en, fr]) => [new RegExp(`(^|[^\\w])${escapeRx(en)}(?=$|[^\\w])`, 'i'), en, fr]);
   const history = pastPrices(30);
   const tcgplayerFor = await tcgplayerSealed().catch((e) => { console.log(`Images TCGplayer indisponibles : ${e.message}`); return () => null; });
@@ -192,12 +200,13 @@ async function main() {
     const past = history.map((h) => h.prices.get(p.idProduct)).filter((v) => v > 0);
     const ref = past.length ? Math.round(median(past) * 100) / 100 : null;
     // [idProduct, nom Cardmarket, nom français, type, extension FR, prix (moyen de vente, à défaut tendance), plus bas, mots-clés, tendance,
-    //  médiane 30 jours, jours relevés, id produit TCGplayer (image)]
-    const tp = tcgplayerFor(p.name);
+    //  médiane 30 jours, jours relevés, id produit TCGplayer (image), à défaut extension TCGdex (logo)]
+    const tp = TP_MANUAL[p.idProduct] ?? tcgplayerFor(p.name);
+    const setId = tp ? null : setIds.find(([rx]) => rx.test(p.name))?.[1] ?? null;
     if (tp) withImage++;
     products.push([p.idProduct, p.name, alias === p.name ? '' : alias, CATEGORY_FR[p.categoryName] ?? 'Autre', setFr,
       trend != null ? Math.round(trend * 100) / 100 : null, g?.low > 0 ? g.low : null, [...keywords].join(' '), g?.trend > 0 ? g.trend : null,
-      ref, past.length || null, tp]);
+      ref, past.length || null, tp, setId]);
   }
   products.sort((a, b) => b[0] - a[0]); // les plus récents d'abord
 

@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 54;
+const APP_VERSION = 55;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -268,7 +268,8 @@ async function getSealedCatalog() {
   const data = await (await fetch('data/scelle.json', { cache: 'no-cache' })).json();
   // price : prix moyen de vente Cardmarket, à défaut tendance
   // ref : médiane du prix sur les 30 derniers jours (hors aujourd'hui), refDays : nombre de jours relevés
-  const products = data.products.map(([id, en, fr, type, set, price, low, kw, trend, ref, refDays, tp]) => ({
+  // tp : produit TCGplayer du même nom (image) ; setId : extension TCGdex, dont le logo sert d'image à défaut
+  const products = data.products.map(([id, en, fr, type, set, price, low, kw, trend, ref, refDays, tp, setId]) => ({ setId,
     id, en, fr: fr || en, type, set, price, low, trend, ref: ref ?? null, refDays: refDays ?? 0, img: tcgplayerImage(tp), hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
   }));
   sealedCatalog = { updated: data.updated, products, byId: new Map(products.map((p) => [p.id, p])) };
@@ -2162,7 +2163,9 @@ async function cardsById(ids) {
 }
 async function viewOpportunities() {
   app.innerHTML = `<h2>Opportunités d'achat</h2><div id="opps"><p class="muted small">Recherche des décotes…</p></div>`;
-  const [items, cat, wishes] = await Promise.all([loadItems(), getSealedCatalog(), loadWishes().catch(() => [])]);
+  const [items, cat, wishes, logos] = await Promise.all([loadItems(), getSealedCatalog(), loadWishes().catch(() => []), getSetLogos()]);
+  // Image d'un produit du catalogue : photo TCGplayer, à défaut logo de son extension
+  const sealedImg = (p) => p?.img ?? (p?.setId && logos[p.setId] ? { logo: logos[p.setId] } : null);
   const owned = items.filter((i) => !isOut(i));
   const ownedSealed = new Set(owned.filter((i) => i.category === 'scelle' && i.cardmarket_id).map((i) => i.cardmarket_id));
   // Cartes à interroger : souhaits, et cartes possédées d'au moins 5 € (les petites cartes ont des prix trop bruités)
@@ -2174,7 +2177,7 @@ async function viewOpportunities() {
 
   const wishRows = wishes.map((w) => {
     const o = w.kind === 'scelle' ? sealedOpportunity(cat.byId.get(w.cardmarket_id)) : w.tcgdex_id ? cardOpp(w.tcgdex_id, w.variant) : null;
-    return o && { o, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? cat.byId.get(w.cardmarket_id)?.img : null), cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
+    return o && { o, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? sealedImg(cat.byId.get(w.cardmarket_id)) : null), cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
   }).filter(Boolean);
   const seen = new Set();
   const ownedRows = owned.map((i) => {
@@ -2183,19 +2186,20 @@ async function viewOpportunities() {
     seen.add(key);
     const o = i.category === 'scelle' ? (i.cardmarket_id ? sealedOpportunity(cat.byId.get(i.cardmarket_id)) : null)
       : i.category === 'carte' && i.tcgdex_id && cards.has(i.tcgdex_id) ? cardOpp(i.tcgdex_id, i.variant) : null;
-    return o && { o, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? cat.byId.get(i.cardmarket_id)?.img : null), href: `#/item/${i.id}`,
+    return o && { o, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? sealedImg(cat.byId.get(i.cardmarket_id)) : null), href: `#/item/${i.id}`,
       cm: i.category === 'scelle' ? i.cardmarket_id : cmOf(i.tcgdex_id, i.variant) };
   }).filter(Boolean);
   const catRows = cat.products.filter((p) => p.price >= OPP.sealedMin).map((p) => {
     const o = sealedOpportunity(p);
-    return o && { o, kind: 'Scellé', img: p.img, name: p.fr, sub: [sealedType(p), p.set, ownedSealed.has(p.id) ? 'tu en possèdes' : null].filter(Boolean).join(' · '), cm: p.id };
+    return o && { o, kind: 'Scellé', img: sealedImg(p), name: p.fr, sub: [sealedType(p), p.set, ownedSealed.has(p.id) ? 'tu en possèdes' : null].filter(Boolean).join(' · '), cm: p.id };
   }).filter(Boolean);
   const byDrop = (a, b) => b.o.drop - a.o.drop;
   [wishRows, ownedRows, catRows].forEach((r) => r.sort(byDrop));
 
   const pct = (d) => `−${Math.round(d * 100)} %`;
   const row = (r) => `<li><div class="wrow">
-      ${r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(r.img))}">` : `<div class="thumb">${r.kind ?? ''}</div>`}
+      ${r.img?.logo ? `<div class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(imgUrl(r.img.logo))}"></div>`
+        : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(r.img))}">` : `<div class="thumb">${r.kind ?? ''}</div>`}
       <span>${r.href ? `<a class="name" href="${r.href}">${esc(r.name)}</a>` : `<span class="name">${esc(r.name)}</span>`}
         ${r.sub ? `<br><span class="sub">${esc(r.sub)}</span>` : ''}
         <br><span class="sub">${eur(r.o.now)} (${r.o.nowLabel}) au lieu de ${eur(r.o.ref)} (${r.o.refLabel})${r.o.low ? ` · plus bas en vente ${eur(r.o.low)}` : ''}</span>
