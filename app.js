@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 58;
+const APP_VERSION = 59;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -2246,10 +2246,11 @@ async function viewOpportunities() {
     ${section('Ta liste de souhaits', wishRows, wishes.length ? 'Aucun de tes souhaits n\'est en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y ce que tu cherches pour être prévenu ici.')}
     ${section('Ce que tu possèdes déjà', ownedRows, 'Aucun produit ni aucune carte de ta collection n\'est en décote aujourd\'hui.')}
     ${section('Catalogue scellé (20 € et plus)', catRows, refDays < OPP.minDays ? `Pas encore assez d'historique (${refDays} relevés, il en faut ${OPP.minDays}).` : 'Aucune décote dans le catalogue aujourd\'hui.', OPP.catalogMax)}
-    ${section('Catalogue cartes (20 € et plus, sorties depuis 2024)', cardRows, deals ? 'Aucune carte en décote aujourd\'hui.' : 'Catalogue des cartes pas encore calculé : il le sera au prochain relevé du matin.', OPP.catalogMax)}
+    ${section('Catalogue cartes (30 € et plus, EN/FR et JP)', cardRows, deals ? 'Aucune carte en décote aujourd\'hui.' : 'Catalogue des cartes pas encore calculé : il le sera au prochain relevé du matin.', OPP.catalogMax)}
     <p class="muted small">Scellé : prix moyen de vente du jour comparé à la médiane des 30 derniers jours (historique relevé depuis le 6 décembre 2026, ${refDays} relevés au plus aujourd'hui).
       Cartes : moyenne des ventes sur 7 jours comparée à celle sur 30 jours, pour tes souhaits et tes cartes d'au moins ${OPP.cardMin} € ; tes cartes suivies par le guide Cardmarket : prix du jour comparé à la moyenne 30 jours.
-      Catalogue cartes : cartes ajoutées à Cardmarket depuis 2024 (sur les anciennes, le mélange des états fausse les moyennes), baisse entre 15 et 60 % confirmée par la vente de la veille et la tendance, au moins une offre en vente ; extension et photo quand TCGdex les connaît. Gradées : non couvertes, faute de source de prix pour tout le marché.</p>`;
+      Catalogue cartes : toutes époques, extensions internationales (anglais, français et autres langues européennes partagent la même fiche Cardmarket) et japonaises ; baisse entre 15 et 60 % confirmée par la vente de la veille et la tendance.
+      Cardmarket ne publie pas de prix par état : pour approcher l'Excellent / Near Mint, une carte dont l'offre la moins chère vaut moins de 40 % de sa moyenne 30 jours est écartée (signe d'exemplaires abîmés qui faussent les moyennes). Gradées : non couvertes, faute de source de prix pour tout le marché.</p>`;
 }
 
 const WISH_TABLE_MISSING = /wishlist|relation|schema cache|does not exist/i;

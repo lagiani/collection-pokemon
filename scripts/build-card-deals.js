@@ -3,8 +3,11 @@
 // Sources publiques et gratuites : catalogue et guide de prix Cardmarket (une mise à jour par jour), TCGdex pour
 // l'extension, le numéro et l'image de chaque carte retenue.
 //
-// Le guide Cardmarket mélange toutes les langues et tous les états : sur les cartes anciennes, une vente d'un exemplaire
-// abîmé suffit à faire chuter la moyenne. On se limite donc aux cartes ajoutées au catalogue depuis 2024.
+// Langues : seules les cartes des extensions internationales (anglais, français et autres langues européennes, qui partagent
+// la même fiche Cardmarket) et japonaises sont gardées ; les extensions chinoises, coréennes… (absentes de TCGdex) sont écartées.
+// États : le guide gratuit de Cardmarket mélange tous les états, sans prix par état. Pour approcher l'Excellent / Near Mint,
+// on écarte les cartes dont l'offre la moins chère est très en dessous de la moyenne (signe d'exemplaires abîmés en vente),
+// et les baisses de plus de 60 % (presque toujours un mélange d'états).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,7 +21,7 @@ const OUT = path.join(DATA, 'cartes-decotes.json');
 // Correspondances déjà trouvées (extension Cardmarket <-> set TCGdex, carte Cardmarket <-> carte TCGdex), gardées d'un jour à l'autre
 const CACHE = path.join(DATA, 'cartes-correspondances.json');
 
-const RULES = { min: 0.15, max: 0.6, priceMin: 20, since: '2024-01-01', keep: 80, lookupBudget: 3000 };
+const RULES = { min: 0.15, max: 0.6, priceMin: 30, lowMin: 0.4, keep: 80, lookupBudget: 3000 };
 
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
 const strip = (name) => name.replace(/\s*\[[^\]]*\]\s*/g, ' ').trim().toLowerCase();
@@ -47,17 +50,15 @@ async function main() {
   // 1. Décotes : moyenne 7 jours sous la moyenne 30 jours, confirmée par la vente d'hier et la tendance, avec une offre en vente
   const deals = [];
   for (const p of catalog.products) {
-    if (!(p.dateAdded >= RULES.since)) continue;
     const g = guide.get(p.idProduct);
     const { avg1, avg7, avg30, trend, low } = g ?? {};
-    if (!(avg1 > 0 && avg7 > 0 && avg30 >= RULES.priceMin && trend > 0 && low > 0)) continue;
+    if (!(avg1 > 0 && avg7 > 0 && avg30 >= RULES.priceMin && trend > 0 && low >= avg30 * RULES.lowMin)) continue;
     const drop = 1 - avg7 / avg30;
     if (drop < RULES.min || drop > RULES.max) continue; // au-delà de 60 %, presque toujours un mélange d'états ou une erreur
     if (trend > avg30 * (1 - RULES.min) || trend < avg7 * 0.6 || avg1 > avg30 * (1 - RULES.min)) continue;
     deals.push({ p, drop, avg1, avg7, avg30, trend, low });
   }
   deals.sort((a, b) => b.drop - a.drop);
-  const kept = deals.slice(0, RULES.keep);
 
   // 2. Extension de chaque carte : on relie les extensions Cardmarket aux sets TCGdex (anglais et japonais)
   // grâce à l'idProduct de la première carte de chaque set.
@@ -69,7 +70,7 @@ async function main() {
     if (typeof exp === 'number') byExp.set(exp, key);
     else if (!exp || exp < retry) delete cache.sets[key];
   }
-  const wanted = new Set(kept.map((d) => d.p.idExpansion).filter((e) => !byExp.has(e)));
+  const wanted = new Set(deals.map((d) => d.p.idExpansion).filter((e) => !byExp.has(e)));
   const setDetails = new Map();
   if (wanted.size) {
     const lists = await Promise.all(['en', 'ja'].map((l) => fetchJson(`${TCGDEX}/${l}/sets`).then((s) => s.map((x) => ({ ...x, lang: l }))).catch(() => [])));
@@ -93,6 +94,10 @@ async function main() {
       });
     } catch (e) { if (!/budget/.test(e.message)) throw e; }
   }
+
+  // Seules les cartes d'extensions anglaises (internationales) ou japonaises reliées à TCGdex sont gardées
+  const inLang = deals.filter((d) => byExp.has(d.p.idExpansion));
+  const kept = inLang.slice(0, RULES.keep);
 
   // 3. Carte TCGdex correspondante (numéro, image) : par le nom dans le set anglais, sinon carte par carte (japonais)
   const getSet = async (key) => {
@@ -129,9 +134,9 @@ async function main() {
       c?.[2] ?? await setName(d.p.idExpansion).catch(() => null), c?.[3] ?? null, c?.[4] ?? null,
       r2(d.avg1), r2(d.avg7), r2(d.avg30), r2(d.trend), r2(d.low)]);
   }
-  fs.writeFileSync(OUT, JSON.stringify({ updated: catalog.createdAt, total: deals.length, rules: RULES, cards: rows }));
+  fs.writeFileSync(OUT, JSON.stringify({ updated: catalog.createdAt, total: inLang.length, rules: RULES, cards: rows }));
   fs.writeFileSync(CACHE, JSON.stringify(cache));
-  console.log(`Cartes en décote : ${deals.length} (${rows.length} gardées), ${rows.filter((r) => r[5]).length} avec image, ${rows.filter((r) => r[3]).length} avec extension ; requêtes TCGdex restantes : ${Math.max(budget, 0)}.`);
+  console.log(`Cartes en décote : ${deals.length}, dont ${inLang.length} anglaises ou japonaises (${rows.length} gardées), ${rows.filter((r) => r[5]).length} avec image, ${rows.filter((r) => r[3]).length} avec extension ; requêtes TCGdex restantes : ${Math.max(budget, 0)}.`);
 }
 
 if (process.argv[1] && process.argv[1].endsWith('build-card-deals.js')) {
