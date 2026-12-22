@@ -47,16 +47,16 @@ export function lineChart(container, points, { label = 'Valeur', fmt = fmtEur, t
   container.innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label} : de ${fmt(points[0].v)} à ${fmt(points[points.length - 1].v)}">
       <g class="grid">${ticks.map((t) => `<line x1="${M.l}" x2="${W - M.r}" y1="${y(t)}" y2="${y(t)}"/>`).join('')}</g>
-      <g class="axis">
-        ${ticks.map((t) => `<text x="${M.l - 6}" y="${y(t) + 4}" text-anchor="end" dominant-baseline="middle" dy="-4">${fmt(t)}</text>`).join('')}
-        ${xTicks.map((d, i) => d ? `<text x="${x(d)}" y="${H - 8}" text-anchor="${['start', 'middle', 'end'][i]}">${fmtDate(d)}</text>` : '').join('')}
-      </g>
       <path class="area" d="${area}"/>
       <path class="series" d="${path}"/>
       <line class="cross" y1="${M.t}" y2="${H - M.b}" visibility="hidden"/>
       <circle class="dot" r="5" visibility="hidden"/>
       <rect x="${M.l}" y="0" width="${W - M.l - M.r}" height="${H}" fill="transparent" class="hit"/>
     </svg>
+    <div class="axis" aria-hidden="true">
+      ${ticks.map((t) => `<span class="ay" style="right:${(100 * (W - M.l + 6) / W).toFixed(2)}%;top:${(100 * y(t) / H).toFixed(2)}%">${fmt(t)}</span>`).join('')}
+      ${xTicks.map((d, i) => d ? `<span class="ax ax${i}" style="left:${(100 * x(d) / W).toFixed(2)}%;top:${(100 * (H - M.b + 6) / H).toFixed(2)}%">${fmtDate(d)}</span>` : '').join('')}
+    </div>
     <div class="tip" hidden></div>`;
 
   const svg = container.querySelector('svg');

@@ -135,8 +135,12 @@ dl.facts dd { margin: 0; }
 
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
-.chart .grid line { stroke: var(--ink-2); stroke-opacity: .35; stroke-width: 1; }
-.chart .axis text { fill: var(--ink); font-size: 19px; font-weight: 500; }
+.chart .grid line { stroke: var(--ink-2); stroke-opacity: .5; stroke-width: 1; }
+/* Libellés des axes en texte HTML (et non SVG) : le mode sombre forcé des navigateurs les éclaircit comme le reste */
+.chart .axis span { position: absolute; color: var(--ink); font-size: .72rem; font-weight: 500; line-height: 1; white-space: nowrap; pointer-events: none; }
+.chart .axis .ay { transform: translateY(-50%); }
+.chart .axis .ax1 { transform: translateX(-50%); }
+.chart .axis .ax2 { transform: translateX(-100%); }
 .chart .series { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .area { fill: var(--series); opacity: .08; }
 .chart .cross { stroke: var(--ink-2); stroke-width: 1; stroke-dasharray: 3 3; }
