@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 68;
+const APP_VERSION = 69;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -615,8 +615,16 @@ async function showSetRank(items) {
   }
   const sets = [...bySet.values()].sort((a, b) => b.value - a.value);
   if (!sets.length || !document.body.contains(el)) return;
-  el.innerHTML = `<details class="card fold"><summary><strong>Extensions</strong><span class="muted small">${sets.length} extension${sets.length > 1 ? 's' : ''}</span></summary>
-    <ol class="setrank">${sets.map((s) => `<li><a href="#/catalogue" data-set="${esc(s.name)}"><span class="name">${esc(s.name)} ›</span><span class="v">${eur0(s.value)}</span><span class="muted small">${s.n} objet${s.n > 1 ? 's' : ''}</span></a></li>`).join('')}</ol></details>`;
+  const TOP = 10;
+  el.innerHTML = `<details class="card fold"><summary><strong>Top 10 extensions</strong><span class="muted small">sur ${sets.length}</span></summary>
+    <ol class="setrank">${sets.map((s, n) => `<li${n >= TOP ? ' class="more" hidden' : ''}><a href="#/catalogue" data-set="${esc(s.name)}"><span class="name">${esc(s.name)} ›</span><span class="v">${eur0(s.value)}</span><span class="muted small">${s.n} objet${s.n > 1 ? 's' : ''}</span></a></li>`).join('')}</ol>
+    ${sets.length > TOP ? `<button type="button" class="secondary" id="setmore">Voir les ${sets.length - TOP} autres extensions</button>` : ''}</details>`;
+  document.getElementById('setmore')?.addEventListener('click', (e) => {
+    const more = el.querySelectorAll('.setrank li.more');
+    const show = more[0]?.hidden;
+    more.forEach((li) => { li.hidden = !show; });
+    e.target.textContent = show ? 'Afficher seulement le top 10' : `Voir les ${sets.length - TOP} autres extensions`;
+  });
   // Touche une extension : catalogue filtré sur cette extension (cartes, gradées et scellé)
   el.querySelector('.setrank').addEventListener('click', (e) => {
     const a = e.target.closest('a[data-set]');
