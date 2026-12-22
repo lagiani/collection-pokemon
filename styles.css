@@ -300,9 +300,11 @@ details.fold[open] summary { margin-bottom: 6px; }
 details.fold { margin-bottom: 8px; }
 .tile .val.warn { color: var(--down); }
 .setrank { margin: 0; padding: 0; list-style: none; counter-reset: r; }
-.setrank li { counter-increment: r; display: grid; grid-template-columns: 1.6em 1fr auto; column-gap: 6px; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.setrank li { counter-increment: r; border-bottom: 1px solid var(--line); }
+.setrank li > a { display: grid; grid-template-columns: 1.6em 1fr auto; column-gap: 6px; align-items: baseline; padding: 7px 0; color: inherit; text-decoration: none; }
 .setrank li:last-child { border-bottom: 0; }
-.setrank li::before { content: counter(r) "."; color: var(--ink-2); grid-row: span 2; }
+.setrank li > a::before { content: counter(r) "."; color: var(--ink-2); grid-row: span 2; }
 .setrank .name { font-weight: 600; }
 .setrank .v { font-weight: 600; white-space: nowrap; grid-row: span 2; }
 .setrank .muted { grid-column: 2; }
+#setfilter { margin: 4px 0 8px; }

@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 67;
+const APP_VERSION = 68;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -477,10 +477,10 @@ async function viewDashboard() {
         <div class="label">Variations ›</div>
         <div class="val">…</div>
         <div class="sub">&gt; ${ALERT.pct} % en ${ALERT.days} j</div></a>
-      <div class="tile" id="trendtile" title="Effet du marché sur 30 jours : variation de prix de ce que tu possédais déjà il y a 30 jours (achats et ventes de la période exclus)">
-        <div class="label">Marché 30 j</div>
+      <a class="tile" href="#" id="trendtile" title="Effet des prix sur 30 jours, achats et ventes de la période exclus : touche pour voir le détail">
+        <div class="label">Marché 30 j ›</div>
         <div class="val">…</div>
-        <div class="sub">&nbsp;</div></div>
+        <div class="sub">&nbsp;</div></a>
     </div>
     <div id="alerts" hidden></div>
     ${stale.length ? `<details class="card reminder">
@@ -494,7 +494,7 @@ async function viewDashboard() {
     <h2>Évolution de la valeur totale</h2>
     <div class="seg" id="ranges">${Object.keys(RANGES).map((r) => `<button aria-pressed="${r === currentRange}">${r}</button>`).join('')}</div>
     <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
-    <h2>Ce qui bouge</h2>
+    <h2 id="moves-title">Ce qui bouge</h2>
     <div class="seg" id="moves-range">${Object.keys(MOVE_RANGES).map((r) => `<button aria-pressed="${r === currentMove}">${r}</button>`).join('')}</div>
     <div id="moves"><p class="muted small">Chargement…</p></div>
     <details class="card fold"><summary><strong>Top 5</strong><span class="muted small">${top.length} élément${top.length > 1 ? 's' : ''}</span></summary>
@@ -544,6 +544,15 @@ async function viewDashboard() {
     lineChart(el, first < 0 ? [] : pts.slice(first), { label: 'Valeur totale' });
   };
   showMoves(items);
+  // Tuile « Marché 30 j » : ouvre le détail des hausses et baisses sur 30 jours
+  document.getElementById('trendtile').addEventListener('click', async (e) => {
+    e.preventDefault();
+    currentMove = '30 jours';
+    document.querySelectorAll('#moves-range button').forEach((b) => b.setAttribute('aria-pressed', b.textContent === currentMove));
+    await showMoves(items);
+    document.querySelectorAll('#moves details.fold').forEach((d) => { d.open = true; });
+    document.getElementById('moves-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
   document.getElementById('moves-range').addEventListener('click', (e) => {
     if (e.target.tagName !== 'BUTTON') return;
     currentMove = e.target.textContent;
@@ -604,10 +613,16 @@ async function showSetRank(items) {
     s.value += i.quantity * Number(i.current.value); s.n += i.quantity;
     bySet.set(name, s);
   }
-  const sets = [...bySet.values()].sort((a, b) => b.value - a.value).slice(0, 10);
+  const sets = [...bySet.values()].sort((a, b) => b.value - a.value);
   if (!sets.length || !document.body.contains(el)) return;
-  el.innerHTML = `<details class="card fold"><summary><strong>Top extensions</strong><span class="muted small">${sets.length} extension${sets.length > 1 ? 's' : ''}</span></summary>
-    <ol class="setrank">${sets.map((s) => `<li><span class="name">${esc(s.name)}</span><span class="v">${eur0(s.value)}</span><span class="muted small">${s.n} objet${s.n > 1 ? 's' : ''}</span></li>`).join('')}</ol></details>`;
+  el.innerHTML = `<details class="card fold"><summary><strong>Extensions</strong><span class="muted small">${sets.length} extension${sets.length > 1 ? 's' : ''}</span></summary>
+    <ol class="setrank">${sets.map((s) => `<li><a href="#/catalogue" data-set="${esc(s.name)}"><span class="name">${esc(s.name)} ›</span><span class="v">${eur0(s.value)}</span><span class="muted small">${s.n} objet${s.n > 1 ? 's' : ''}</span></a></li>`).join('')}</ol></details>`;
+  // Touche une extension : catalogue filtré sur cette extension (cartes, gradées et scellé)
+  el.querySelector('.setrank').addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-set]');
+    if (!a) return;
+    Object.assign(catState, { cat: '', sub: '', q: '', set: a.dataset.set, sort: 'valeur' });
+  });
 }
 
 // Tuile « Marché 30 j » : variation de valeur due aux prix seuls (mêmes règles que « Ce qui bouge »)
@@ -965,7 +980,7 @@ function mergeCandidates(i, items) {
 // ---------------------------------------------------------------------------
 // Catalogue
 // ---------------------------------------------------------------------------
-const catState = { q: '', cat: '', sub: '', sort: 'valeur' };
+const catState = { q: '', cat: '', sub: '', sort: 'valeur', set: '' };
 // Sous-catégories du catalogue : type de produit (scellé), société de gradation (gradées), extension (cartes)
 const NO_SET = 'Sans extension';
 const SUBS = {
@@ -983,6 +998,7 @@ async function viewCatalogue(filter) {
       ${[['', 'Tout'], ...Object.entries(CATEGORIES), ['doublons', 'Doublons'], ['vendus', 'Vendus'], ...(items.some(isOpened) ? [['ouverts', 'Ouverts']] : [])].map(([k, l]) => `<button data-cat="${k}" aria-pressed="${catState.cat === k}">${l}</button>`).join('')}
     </div>
     <div id="subs"></div>
+    ${catState.set ? `<button type="button" class="secondary" id="setfilter">Extension : ${esc(catState.set)} ✕</button>` : ''}
     <select id="sort" aria-label="Trier">
       <option value="valeur">Valeur décroissante</option>
       <option value="nom">Nom</option>
@@ -993,6 +1009,7 @@ async function viewCatalogue(filter) {
     <div id="results"></div>`;
   bindSelToggle();
   document.getElementById('sort').value = catState.sort;
+  document.getElementById('setfilter')?.addEventListener('click', () => { catState.set = ''; viewCatalogue(); });
 
   // Ligne des sous-catégories, avec le nombre de lignes de chacune (hors vendus)
   const renderSubs = () => {
@@ -1025,6 +1042,7 @@ async function viewCatalogue(filter) {
     let list = items.filter((i) => (catState.cat === 'vendus' ? isSold(i) : catState.cat === 'ouverts' ? isOpened(i) : !isOut(i)) &&
       (!catState.cat || catState.cat === 'vendus' || catState.cat === 'ouverts' || (catState.cat === 'doublons' ? dup.ids.has(i.id) : i.category === catState.cat)) &&
       (!sub || SUBS[catState.cat].key(i) === sub) &&
+      (!catState.set || i.set_name === catState.set) &&
       (!q || `${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.notes ?? ''}`.toLowerCase().includes(q)));
     const val = (i) => (isSold(i) ? proceedsOf(i) : isOpened(i) ? costOf(i) ?? -1 : i.current ? i.current.value * i.quantity : -1);
     const sorters = {
