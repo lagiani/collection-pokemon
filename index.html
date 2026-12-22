@@ -15,7 +15,8 @@
   <!-- Écran d'ouverture : illustration plein écran, retirée dès que l'accueil est affiché -->
   <div id="intro" aria-hidden="true">
     <img class="bg" src="intro.svg" alt="">
-    <div class="center"><img class="ball" src="pokeball.svg" alt=""><div class="t1">Ma collection</div><div class="t2">Pokémon</div></div>
+    <div class="ballpos"><img class="ball" src="pokeball.svg" alt=""></div>
+    <div class="titles"><div class="t1">Ma collection</div><div class="t2">Pokémon</div></div>
   </div>
   <header class="top">
     <h1 id="title"><img class="ball" src="pokeball.svg" alt="" width="28" height="28">Ma collection</h1>
@@ -41,7 +42,7 @@
     // Retire l'écran d'ouverture quand l'app a affiché sa première page (au moins 0,9 s, au plus 5 s)
     (() => {
       const intro = document.getElementById('intro'), t0 = Date.now();
-      const hide = () => { if (!intro.isConnected) return; setTimeout(() => { intro.classList.add('out'); setTimeout(() => intro.remove(), 500); }, Math.max(0, 900 - (Date.now() - t0))); };
+      const hide = () => { if (!intro.isConnected) return; setTimeout(() => { intro.classList.add('out'); setTimeout(() => intro.remove(), 500); }, Math.max(0, 1300 - (Date.now() - t0))); };
       const app = document.getElementById('app');
       new MutationObserver((m, o) => { if (!app.querySelector('p.muted.center')) { o.disconnect(); hide(); } }).observe(app, { childList: true, subtree: true });
       setTimeout(hide, 5000);

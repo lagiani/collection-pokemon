@@ -324,13 +324,17 @@ details.fold { margin-bottom: 8px; }
 .settile .bar { margin: 0; }
 .settile .cnt { font-size: .72rem; }
 .settile.done .pct { color: var(--up); }
-/* Écran d'ouverture */
-#intro { position: fixed; inset: 0; z-index: 1000; background: #0d1030; display: grid; place-items: center; transition: opacity .45s ease; overflow: hidden; }
+/* Écran d'ouverture : démarre exactement comme l'écran d'Android (fond bleu nuit, Poké Ball au centre, même taille),
+   puis le ciel étoilé apparaît et la Poké Ball grandit : les deux écrans s'enchaînent sans coupure */
+#intro { position: fixed; inset: 0; z-index: 1000; background: #0d1030; overflow: hidden; transition: opacity .45s ease; --big: min(58vw, 300px); --up: 9vh; }
 #intro.out { opacity: 0; pointer-events: none; }
-#intro .bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-#intro .center { position: relative; text-align: center; color: #fff; }
-#intro .ball { width: min(58vw, 300px); height: auto; display: block; margin: 0 auto 28px; filter: drop-shadow(0 10px 30px rgba(0,0,0,.5)); animation: introwobble 1.4s ease-in-out infinite; }
+#intro .bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; animation: introfade .6s ease .1s forwards; }
+#intro .ballpos { position: absolute; left: 50%; top: 50%; width: var(--big); transform: translate(-50%, -50%) scale(.44); animation: introgrow .7s cubic-bezier(.2,.8,.2,1) .1s forwards; }
+#intro .ball { width: 100%; height: auto; display: block; filter: drop-shadow(0 10px 30px rgba(0,0,0,.5)); animation: introwobble 1.4s ease-in-out .8s infinite; }
+#intro .titles { position: absolute; left: 0; right: 0; top: calc(50% - var(--up) + var(--big) / 2 + 26px); text-align: center; color: #fff; opacity: 0; animation: introfade .5s ease .45s forwards; }
 #intro .t1 { font-size: 1.7rem; font-weight: 800; letter-spacing: .02em; text-shadow: 0 2px 12px rgba(0,0,0,.6); }
 #intro .t2 { font-size: 1.1rem; font-weight: 600; color: #ffd84a; letter-spacing: .3em; text-transform: uppercase; margin-top: 6px; }
+@keyframes introfade { to { opacity: 1; } }
+@keyframes introgrow { to { transform: translate(-50%, calc(-50% - var(--up))) scale(1); } }
 @keyframes introwobble { 0%, 100% { transform: rotate(0); } 20% { transform: rotate(-9deg); } 40% { transform: rotate(7deg); } 60% { transform: rotate(-4deg); } 80% { transform: rotate(0); } }
 @media print { #intro { display: none; } }
