@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 74;
+const APP_VERSION = 75;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1092,6 +1092,11 @@ async function viewCatalogue(filter) {
 
 // Lien direct vers la fiche Cardmarket à partir de son numéro (idProduct)
 const cardmarketUrl = (id) => `https://www.cardmarket.com/fr/Pokemon/Products?idProduct=${Number(id)}`;
+// Lien Cardmarket : même libellé partout (fiche d'un objet, page d'ajout, cartes manquantes d'un set)
+const CM_SEE = 'Voir sur Cardmarket ›', CM_SEARCH = 'Chercher sur Cardmarket ›';
+const cardmarketSearchUrl = (name) => `https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(name)}`;
+const cmLinkLine = (id, name, label = CM_SEE) => (id || name) ? `<p class="small cmline"><a href="${esc(id ? cardmarketUrl(id) : cardmarketSearchUrl(name))}" target="_blank" rel="noopener">${id ? label : CM_SEARCH}</a></p>` : '';
+const cmLabelOf = (i) => (i.category === 'gradee' ? 'Voir la carte non gradée sur Cardmarket ›' : CM_SEE);
 const cardmarketLink = (id, label = 'Voir la fiche sur Cardmarket') => `<a href="${cardmarketUrl(id)}" target="_blank" rel="noopener">${label}</a>`;
 
 // Détail des prix Cardmarket du jour sur la fiche (chargé après l'affichage)
@@ -1101,15 +1106,15 @@ async function showCardmarketStats(i) {
   let rows = null, title = '', note = '', cmId = i.cardmarket_id;
   if (i.tcgdex_id && i.category !== 'scelle') {
     const card = await fetchCard(i.tcgdex_id).catch(() => null);
-    cmId ??= card?.pricing?.cardmarket?.idProduct;
+    cmId ??= [card?.pricing?.cardmarket?.idProduct, ...(card?.variants_detailed ?? []).map((x) => x.thirdParty?.cardmarket)].find(Number.isInteger);
     const s = cardPriceStats(card?.pricing?.cardmarket, i.variant);
-    if (!s) return;
+    if (!s) { if (cmId && document.body.contains(el)) el.innerHTML = cmLinkLine(cmId, null, cmLabelOf(i)); return; }
     title = `Prix Cardmarket du jour${i.variant && i.variant !== 'normal' && i.variant !== 'holo' ? ` (${VARIANTS[i.variant] ?? i.variant})` : ''}`;
     rows = [['Moyenne des ventes 1 jour', s.avg1], ['Moyenne des ventes 7 jours', s.avg7], ['Moyenne des ventes 30 jours', s.avg30], ['Tendance', s.trend], ['Plus bas en vente', s.low]];
     note = i.category === 'gradee' ? 'Prix de la carte non gradée, toutes langues confondues.' : 'Toutes langues et tous états confondus. La valeur retenue est la moyenne 30 jours.';
   } else if (i.cardmarket_id) {
     const p = (await getSealedCatalog()).byId.get(i.cardmarket_id);
-    if (!p) return;
+    if (!p) { if (document.body.contains(el)) el.innerHTML = cmLinkLine(i.cardmarket_id, null, cmLabelOf(i)); return; }
     title = 'Prix Cardmarket du jour';
     rows = [['Prix moyen de vente', p.price], ['Tendance', p.trend], ['Plus bas en vente', p.low]];
     note = 'Toutes langues confondues. Cardmarket ne publie pas les moyennes 1, 7 et 30 jours du scellé dans son fichier public. La valeur retenue est le prix moyen de vente.';
@@ -1117,7 +1122,7 @@ async function showCardmarketStats(i) {
   if (!rows || !document.body.contains(el)) return;
   el.innerHTML = `<h2>${title}</h2><div class="card"><table class="simple">${rows.map(([l, v]) => `<tr><td>${l}</td><td class="num">${eur(v)}</td></tr>`).join('')}</table>
     <p class="muted small" style="margin:8px 0 0">${note}${i.price_adjust ? ` Ton ajustement (${fmtAdjust(Number(i.price_adjust))}) n'est pas appliqué à ce tableau.` : ''}</p>
-    ${cmId && !i.cardmarket_id ? `<p class="small" style="margin:8px 0 0">${cardmarketLink(cmId)}</p>` : ''}</div>`;
+    ${cmLinkLine(cmId, null, cmLabelOf(i))}</div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1373,9 +1378,9 @@ async function viewSet(key) {
           // Manquante : touche la carte pour l'ajouter, lien Cardmarket pour l'acheter
           // (fiche exacte si TCGdex la connaît, sinon recherche par nom)
           const cmId = details?.[c.id]?.cm;
-          const cmHref = cmId ? cardmarketUrl(cmId) : `https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(c.name)}`;
+          const cmHref = cmId ? cardmarketUrl(cmId) : cardmarketSearchUrl(c.name);
           return `<div class="missing"><a class="add" href="#/ajouter/${encodeURIComponent(c.id + (variant ? '|' + variant : ''))}" title="Ajouter cette carte">${img}${cap}</a>
-            <a class="cmlink small" href="${esc(cmHref)}" target="_blank" rel="noopener">${cmId ? 'Cardmarket ›' : 'Chercher sur Cardmarket ›'}</a></div>`;
+            <a class="cmlink small" href="${esc(cmHref)}" target="_blank" rel="noopener">${cmId ? CM_SEE : CM_SEARCH}</a></div>`;
         }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Rien d\'acquis pour l\'instant.' : 'Rien ne manque : complet !'}</p>`}`;
     }).join('');
   };
@@ -1612,12 +1617,12 @@ async function showItemForm(body, item, card = null) {
     // Lien pour acheter la carte : fiche Cardmarket exacte si TCGdex la connaît, sinon recherche par nom
     const cmId = [fullCard?.pricing?.cardmarket?.idProduct, ...(fullCard?.variants_detailed ?? []).map((x) => x.thirdParty?.cardmarket)].find(Number.isInteger);
     const cmName = fullCard?.name ?? form.name?.value ?? '';
-    const cmLine = `<br><a href="${esc(cmId ? cardmarketUrl(cmId) : `https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(cmName)}`)}" target="_blank" rel="noopener">${cmId ? 'Voir la carte sur Cardmarket ›' : 'Chercher la carte sur Cardmarket ›'}</a>`;
+    const cmLine = cmLinkLine(cmId, cmName);
     const update = () => {
       livePrice = pickPrice(fullCard?.pricing?.cardmarket, form.variant?.value);
       preview.innerHTML = (livePrice
         ? `Prix Cardmarket (${esc(VARIANTS[form.variant?.value] ?? '')}) : <strong>${eur(livePrice.value)}</strong> moyenne des ventes 30 j · ${eur(livePrice.low)} plus bas`
-        : 'Pas de prix Cardmarket pour cette variante : ajoute une valeur manuelle depuis la fiche.') + (cmId || cmName ? cmLine : '');
+        : 'Pas de prix Cardmarket pour cette variante : ajoute une valeur manuelle depuis la fiche.') + cmLine;
     };
     form.variant?.addEventListener('change', update);
     update();
@@ -1853,7 +1858,6 @@ async function viewItem(id) {
     ${staleNote(i) && cur && !isOut(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
     ${!isOut(i) && i.category === 'scelle' && !i.cardmarket_id ? `<div class="notice">Pas relié à un produit Cardmarket : pas de prix automatique. <button class="link" id="link">Relier à Cardmarket</button></div>` : ''}
     ${!isOut(i) && i.category !== 'scelle' && !i.tcgdex_id && !i.cardmarket_id ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
-    ${i.cardmarket_id ? `<p class="small">${cardmarketLink(i.cardmarket_id, i.category === 'gradee' ? 'Voir la carte non gradée sur Cardmarket' : 'Voir la fiche sur Cardmarket')}</p>` : ''}
     <div id="cmstats"></div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>

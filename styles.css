@@ -312,3 +312,5 @@ details.fold { margin-bottom: 8px; }
 #setmore { width: 100%; margin-top: 8px; }
 .results .missing .add { color: inherit; text-decoration: none; display: block; }
 .results .missing .cmlink { display: block; margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); text-align: center; }
+.cmline { margin: 8px 0 0; }
+#pricepreview .cmline { margin-top: 6px; }
