@@ -157,7 +157,10 @@ async function main() {
     const norm = (x) => String(x ?? '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
     if (lang === 'ja') {
       // Séries japonaises TCGplayer : « SV2a: Pokemon Card 151 » -> code de série TCGdex « SV2a »
-      const g = groupLists[85].find((x) => x.name.split(':')[0].trim().toLowerCase() === id.toLowerCase());
+      // (ou « SV-P Promotional Cards » pour les promos « SV-P »)
+      const code = id.toLowerCase();
+      const g = groupLists[85].find((x) => x.name.split(':')[0].trim().toLowerCase() === code)
+        ?? groupLists[85].find((x) => x.name.toLowerCase().startsWith(`${code} `));
       return g && { cat: 85, g: g.groupId };
     }
     // Noms de séries TCGdex -> TCGplayer : « 151 » = « SV: Scarlet & Violet 151 », « XY Black Star Promos » = « XY Promos »…
@@ -188,9 +191,10 @@ async function main() {
       }
       const cards = groupCards.get(gk);
       const numOf = (x) => String(x ?? '').split('/')[0].replace(/^0+(?=\d)/, '').toLowerCase();
-      let cand = c?.[3] ? cards.filter((x) => numOf(x.localId) === numOf(c[3]) && x.name === strip(d.p.name)) : [];
+      const same = (x) => x.name.replace(/\s+/g, '') === strip(d.p.name).replace(/\s+/g, ''); // « MRayquaza EX » = « M Rayquaza EX »
+      let cand = c?.[3] ? cards.filter((x) => numOf(x.localId) === numOf(c[3]) && same(x)) : [];
       if (!cand.length && c?.[3]) cand = cards.filter((x) => numOf(x.localId) === numOf(c[3]));
-      if (!cand.length) cand = cards.filter((x) => x.name === strip(d.p.name));
+      if (!cand.length) cand = cards.filter(same);
       if (cand.length > 1) {
         if (!groupPrices.has(gk)) {
           const pr = (await Promise.all([grp.g, ...(grp.more ?? [])].map((g) => fetchJson(`${TCGCSV}/${grp.cat}/${g}/prices`, UA).then((x) => x.results).catch(() => [])))).flat();
@@ -224,7 +228,7 @@ async function main() {
 // --- Séries TCGplayer (tcgcsv.com) -----------------------------------------------------------------------------------
 const TCGCSV = 'https://tcgcsv.com/tcgplayer';
 const UA = { headers: { 'User-Agent': 'collection-pokemon' } };
-const tpName = (s) => s.replace(/\s*\[[^\]]*\]/g, '').replace(/\s+-\s+[^-]*$/, '').replace(/\s*\([^)]*\)/g, '').replace(/’/g, "'").trim().toLowerCase();
+const tpName = (s) => s.replace(/\s*\[[^\]]*\]/g, '').replace(/\s*\([^)]*\)/g, '').replace(/\s+-\s*\S*\d\S*$/, '').replace(/’/g, "'").trim().toLowerCase();
 const cmName = (s) => tpName(s);
 const tpGroups = {};
 async function tpGroupList(cat) {
