@@ -145,13 +145,75 @@ async function main() {
 
   // Sets reliés mais carte introuvable : au moins le nom de l'extension
   const setName = async (exp) => (byExp.has(exp) ? (await getSet(byExp.get(exp)).catch(() => null))?.name ?? null : null);
+  // 4. Photo manquante (TCGdex sans image, ou carte non retrouvée) : la carte TCGplayer de la même série,
+  // par son numéro, à défaut par son nom ; entre plusieurs cartes du même nom, celle dont le prix est le plus proche.
+  cache.img ??= {};
+  for (const [k, v] of Object.entries(cache.img)) if (v.startsWith('20') && v < retry) delete cache.img[k];
+  let groupLists = null;
+  const groupFor = async (key, setNameValue) => {
+    const [lang, id] = key.split('/');
+    if (id.startsWith('tp-')) { const [, cat, g] = id.split('-'); return { cat, g }; }
+    groupLists ??= { 3: await tpGroupList(3).catch(() => []), 85: await tpGroupList(85).catch(() => []) };
+    const norm = (x) => String(x ?? '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    if (lang === 'ja') {
+      // Séries japonaises TCGplayer : « SV2a: Pokemon Card 151 » -> code de série TCGdex « SV2a »
+      const g = groupLists[85].find((x) => x.name.split(':')[0].trim().toLowerCase() === id.toLowerCase());
+      return g && { cat: 85, g: g.groupId };
+    }
+    // Noms de séries TCGdex -> TCGplayer : « 151 » = « SV: Scarlet & Violet 151 », « XY Black Star Promos » = « XY Promos »…
+    const PROMOS = { 'xy black star promos': 'xy promos', 'sm black star promos': 'sm promos', 'swsh black star promos': 'swsh sword shield promo cards',
+      'svp black star promos': 'sv scarlet violet promo cards', 'mep black star promos': 'me mega evolution promo', 'bw black star promos': 'black and white promos',
+      'hgss black star promos': 'hgss promos', 'dp black star promos': 'diamond and pearl promos', 'wizards black star promos': 'wotc promo' };
+    const n = PROMOS[norm(setNameValue)] ?? norm(setNameValue);
+    const tests = [(x) => norm(x.name) === n, (x) => norm(x.name.split(':').slice(1).join(':')) === n, (x) => norm(x.name).endsWith(` ${n}`)];
+    for (const t of tests) {
+      const gs = groupLists[3].filter(t);
+      // Celebrations : la série et sa « Classic Collection » sont deux séries TCGplayer
+      if (gs.length) return { cat: 3, g: gs[0].groupId, more: groupLists[3].filter((x) => norm(x.name).startsWith(`${norm(gs[0].name)} `)).map((x) => x.groupId) };
+    }
+    return null;
+  };
+  const groupCards = new Map(), groupPrices = new Map();
+  for (const d of kept) {
+    const pid = d.p.idProduct, c = cache.cards[pid];
+    if (c?.[4] || cache.img[pid] || !byExp.has(d.p.idExpansion)) continue;
+    try {
+      const key = byExp.get(d.p.idExpansion);
+      const grp = await groupFor(key, c?.[2] ?? (await getSet(key).catch(() => null))?.name);
+      if (!grp) { cache.img[pid] = today; continue; }
+      const gk = `${grp.cat}/${grp.g}`;
+      if (!groupCards.has(gk)) {
+        const all = await Promise.all([grp.g, ...(grp.more ?? [])].map((g) => tpCards(grp.cat, g).then((cs) => cs.map((x) => ({ ...x, g }))).catch(() => [])));
+        groupCards.set(gk, all.flat());
+      }
+      const cards = groupCards.get(gk);
+      const numOf = (x) => String(x ?? '').split('/')[0].replace(/^0+(?=\d)/, '').toLowerCase();
+      let cand = c?.[3] ? cards.filter((x) => numOf(x.localId) === numOf(c[3]) && x.name === strip(d.p.name)) : [];
+      if (!cand.length && c?.[3]) cand = cards.filter((x) => numOf(x.localId) === numOf(c[3]));
+      if (!cand.length) cand = cards.filter((x) => x.name === strip(d.p.name));
+      if (cand.length > 1) {
+        if (!groupPrices.has(gk)) {
+          const pr = (await Promise.all([grp.g, ...(grp.more ?? [])].map((g) => fetchJson(`${TCGCSV}/${grp.cat}/${g}/prices`, UA).then((x) => x.results).catch(() => [])))).flat();
+          const m = new Map();
+          for (const x of pr) if (x.marketPrice > 0) m.set(x.productId, Math.max(m.get(x.productId) ?? 0, x.marketPrice));
+          groupPrices.set(gk, m);
+        }
+        const m = groupPrices.get(gk), target = d.avg30 * 1.07; // prix TCGplayer en dollars
+        cand = cand.filter((x) => m.has(x.id)).sort((a, b) => Math.abs(Math.log(m.get(a.id) / target)) - Math.abs(Math.log(m.get(b.id) / target)));
+      }
+      const hit = cand[0];
+      cache.img[pid] = hit ? `https://tcgplayer-cdn.tcgplayer.com/product/${hit.id}_in_400x400.jpg` : today;
+    } catch { cache.img[pid] = today; }
+  }
+
   const rows = [];
   for (const d of kept) {
     const c = cache.cards[d.p.idProduct];
+    const img = c?.[4] ?? (cache.img[d.p.idProduct]?.startsWith('http') ? cache.img[d.p.idProduct] : null);
     const r2 = (v) => Math.round(v * 100) / 100;
     // [idProduct, nom Cardmarket, langue (en/ja/null), extension, numéro, image TCGdex, moy. 1 j, moy. 7 j, moy. 30 j, tendance, plus bas]
     rows.push([d.p.idProduct, d.p.name, c?.[0] ?? byExp.get(d.p.idExpansion)?.split('/')[0] ?? null,
-      c?.[2] ?? await setName(d.p.idExpansion).catch(() => null), c?.[3] ?? null, c?.[4] ?? null,
+      c?.[2] ?? await setName(d.p.idExpansion).catch(() => null), c?.[3] ?? null, img,
       r2(d.avg1), r2(d.avg7), r2(d.avg30), r2(d.trend), r2(d.low)]);
   }
   fs.writeFileSync(OUT, JSON.stringify({ updated: catalog.createdAt, total: inLang.length, rules: RULES, cards: rows }));
@@ -173,7 +235,7 @@ async function tpCards(cat, groupId) {
   const d = await fetchJson(`${TCGCSV}/${cat}/${groupId}/products`, UA);
   return d.results.flatMap((p) => {
     const num = (p.extendedData ?? []).find((e) => e.name === 'Number')?.value;
-    return num ? [{ name: tpName(p.name), localId: num, image: p.imageUrl ? p.imageUrl.replace(/_200w\.jpg$/, '_in_400x400.jpg') : null }] : [];
+    return num ? [{ id: p.productId, name: tpName(p.name), localId: num, image: p.imageUrl ? p.imageUrl.replace(/_200w\.jpg$/, '_in_400x400.jpg') : null }] : [];
   });
 }
 async function tcgplayerSet(id, cache) {
