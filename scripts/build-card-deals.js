@@ -70,6 +70,7 @@ async function main() {
     if (typeof exp === 'number') byExp.set(exp, key);
     else if (!exp || exp < retry) delete cache.sets[key];
   }
+  for (const [exp, key] of Object.entries(cache.tp ?? {})) if (key.includes('/')) byExp.set(Number(exp), key);
   const wanted = new Set(deals.map((d) => d.p.idExpansion).filter((e) => !byExp.has(e)));
   const setDetails = new Map();
   if (wanted.size) {
@@ -83,7 +84,10 @@ async function main() {
         if (!set) return;
         setDetails.set(`${s.lang}/${s.id}`, set);
         let exp = null;
-        for (const c of (set.cards ?? []).slice(0, 3)) {
+        // Quelques cartes réparties dans le set : les premières n'ont pas toujours de prix (Gym Heroes, promos…)
+        const cs = set.cards ?? [];
+        const sample = [...new Set([0, 1, 2, 5, 10, 20, 40, 60].filter((n) => n < cs.length))].map((n) => cs[n]);
+        for (const c of sample) {
           const card = await tcgdex(s.lang, 'cards', c.id);
           const id = card?.pricing?.cardmarket?.idProduct;
           const prod = id && catalog.products.find((x) => x.idProduct === id);
@@ -95,22 +99,38 @@ async function main() {
     } catch (e) { if (!/budget/.test(e.message)) throw e; }
   }
 
-  // Seules les cartes d'extensions anglaises (internationales) ou japonaises reliées à TCGdex sont gardées
+  // 2 bis. Extensions sans correspondance TCGdex : comparaison de leur contenu (noms des cartes) avec les séries TCGplayer.
+  // - série japonaise TCGplayer nettement plus proche que toute série anglaise, et extension Cardmarket créée avant mi-2023
+  //   (après, les séries chinoises reprennent le contenu des séries japonaises) -> japonaise ;
+  // - série anglaise d'avant 2004 : extension d'origine du catalogue -> anglaise ; ajoutée depuis 2021 -> autre langue
+  //   du même contenu, en pratique l'édition japonaise du vintage (déduction, signalée comme telle dans le nom de l'extension).
+  try { await tcgplayerMapping(catalog, deals, byExp, cache, today, retry); } catch (e) { console.log(`Séries TCGplayer indisponibles : ${e.message}`); }
+
+  // Seules les cartes d'extensions anglaises (internationales) ou japonaises reliées sont gardées
   const inLang = deals.filter((d) => byExp.has(d.p.idExpansion));
   const kept = inLang.slice(0, RULES.keep);
 
   // 3. Carte TCGdex correspondante (numéro, image) : par le nom dans le set anglais, sinon carte par carte (japonais)
   const getSet = async (key) => {
-    if (!setDetails.has(key)) { const [l, id] = key.split('/'); setDetails.set(key, await tcgdex(l, 'sets', id)); }
+    if (!setDetails.has(key)) {
+      const [l, id] = key.split('/');
+      setDetails.set(key, id.startsWith('tp-') ? await tcgplayerSet(id, cache) : await tcgdex(l, 'sets', id));
+    }
     return setDetails.get(key);
   };
   try {
     for (const d of kept) {
       const pid = d.p.idProduct;
       if (cache.cards[pid] || !byExp.has(d.p.idExpansion)) continue;
-      const key = byExp.get(d.p.idExpansion), [lang] = key.split('/');
+      const key = byExp.get(d.p.idExpansion), [lang, setId] = key.split('/');
       const set = await getSet(key);
       if (!set?.cards) continue;
+      if (setId.startsWith('tp-')) {
+        // Série TCGplayer : carte retenue seulement si son nom est unique dans la série (pas d'identifiant commun pour vérifier)
+        const same = set.cards.filter((c) => c.name === strip(d.p.name));
+        if (same.length === 1) cache.cards[pid] = [lang, null, set.name, same[0].localId, same[0].image];
+        continue;
+      }
       const byName = set.cards.filter((c) => c.name?.toLowerCase() === strip(d.p.name));
       const candidates = lang === 'en' ? byName : set.cards;
       for (const c of candidates) {
@@ -137,6 +157,73 @@ async function main() {
   fs.writeFileSync(OUT, JSON.stringify({ updated: catalog.createdAt, total: inLang.length, rules: RULES, cards: rows }));
   fs.writeFileSync(CACHE, JSON.stringify(cache));
   console.log(`Cartes en décote : ${deals.length}, dont ${inLang.length} anglaises ou japonaises (${rows.length} gardées), ${rows.filter((r) => r[5]).length} avec image, ${rows.filter((r) => r[3]).length} avec extension ; requêtes TCGdex restantes : ${Math.max(budget, 0)}.`);
+}
+
+// --- Séries TCGplayer (tcgcsv.com) -----------------------------------------------------------------------------------
+const TCGCSV = 'https://tcgcsv.com/tcgplayer';
+const UA = { headers: { 'User-Agent': 'collection-pokemon' } };
+const tpName = (s) => s.replace(/\s*\[[^\]]*\]/g, '').replace(/\s+-\s+[^-]*$/, '').replace(/\s*\([^)]*\)/g, '').replace(/’/g, "'").trim().toLowerCase();
+const cmName = (s) => tpName(s);
+const tpGroups = {};
+async function tpGroupList(cat) {
+  tpGroups[cat] ??= fetchJson(`${TCGCSV}/${cat}/groups`, UA).then((d) => d.results);
+  return tpGroups[cat];
+}
+async function tpCards(cat, groupId) {
+  const d = await fetchJson(`${TCGCSV}/${cat}/${groupId}/products`, UA);
+  return d.results.flatMap((p) => {
+    const num = (p.extendedData ?? []).find((e) => e.name === 'Number')?.value;
+    return num ? [{ name: tpName(p.name), localId: num, image: p.imageUrl ? p.imageUrl.replace(/_200w\.jpg$/, '_in_400x400.jpg') : null }] : [];
+  });
+}
+async function tcgplayerSet(id, cache) {
+  const [, cat, groupId] = id.split('-');
+  const cards = await tpCards(cat, groupId).catch(() => null);
+  return cards && { name: cache.tpNames?.[id] ?? '', cards };
+}
+async function tcgplayerMapping(catalog, deals, byExp, cache, today, retry) {
+  cache.tp ??= {};
+  cache.tpNames ??= {};
+  for (const [exp, v] of Object.entries(cache.tp)) if (typeof v === 'string' && v < retry) delete cache.tp[exp];
+  const todo = new Set(deals.map((d) => d.p.idExpansion).filter((e) => !byExp.has(e) && !(e in cache.tp)));
+  if (!todo.size) return;
+  const byExpCards = new Map();
+  for (const p of catalog.products) if (todo.has(p.idExpansion)) byExpCards.set(p.idExpansion, [...(byExpCards.get(p.idExpansion) ?? []), p]);
+  // Toutes les séries TCGplayer anglaises (3) et japonaises (85) avec le nom de leurs cartes
+  const groups = [];
+  for (const cat of [3, 85]) {
+    const list = await tpGroupList(cat);
+    for (let k = 0; k < list.length; k += 8) {
+      const part = await Promise.all(list.slice(k, k + 8).map((g) => tpCards(cat, g.groupId).then((cards) => ({ cat, g, cards })).catch(() => null)));
+      groups.push(...part.filter((x) => x?.cards.length));
+    }
+  }
+  const counts = (names) => names.reduce((m, n) => m.set(n, (m.get(n) ?? 0) + 1), new Map());
+  const gCounts = groups.map((x) => ({ ...x, c: counts(x.cards.map((c) => c.name)), n: x.cards.length }));
+  // Séries anglaises déjà couvertes par une extension reliée par TCGdex : leur meilleure série TCGplayer anglaise
+  const score = (a, total, b) => { let inter = 0; for (const [n, k] of a) inter += Math.min(k, b.c.get(n) ?? 0); return inter / Math.max(total, b.n); };
+  const bestOf = (products, cat) => {
+    const a = counts(products.map((p) => cmName(p.name)));
+    let best = { s: 0 };
+    for (const g of gCounts) if (g.cat === cat) { const s = score(a, products.length, g); if (s > best.s) best = { s, g }; }
+    return best;
+  };
+  for (const exp of todo) {
+    const ps = byExpCards.get(exp) ?? [];
+    if (ps.length < 8) { cache.tp[exp] = today; continue; }
+    const ja = bestOf(ps, 85), en = bestOf(ps, 3);
+    const added = ps.map((p) => p.dateAdded).sort()[0];
+    let key = null, name = null;
+    if (ja.s >= 0.7 && ja.s - en.s >= 0.2 && added < '2023-06-01') {
+      key = `ja/tp-85-${ja.g.g.groupId}`; name = ja.g.g.name;
+    } else if (en.s >= 0.7 && (en.g.g.publishedOn ?? '') < '2004-01-01') {
+      // Extension présente dès l'origine du catalogue Cardmarket (date « 0000 ») : la version anglaise (ex. Gym Heroes,
+      // sans prix chez TCGdex) ; ajoutée à partir de 2021 : une autre langue du même contenu, en pratique le japonais.
+      if (added < '2005') { key = `en/tp-3-${en.g.g.groupId}`; name = en.g.g.name; }
+      else { key = `ja/tp-3-${en.g.g.groupId}`; name = `${en.g.g.name} (édition japonaise, déduite)`; }
+    }
+    if (key) { cache.tp[exp] = key; cache.tpNames[key.split('/')[1]] = name; byExp.set(Number(exp), key); } else cache.tp[exp] = today;
+  }
 }
 
 if (process.argv[1] && process.argv[1].endsWith('build-card-deals.js')) {
