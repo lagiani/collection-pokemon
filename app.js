@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 53;
+const APP_VERSION = 54;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -268,8 +268,8 @@ async function getSealedCatalog() {
   const data = await (await fetch('data/scelle.json', { cache: 'no-cache' })).json();
   // price : prix moyen de vente Cardmarket, à défaut tendance
   // ref : médiane du prix sur les 30 derniers jours (hors aujourd'hui), refDays : nombre de jours relevés
-  const products = data.products.map(([id, en, fr, type, set, price, low, kw, trend, ref, refDays]) => ({
-    id, en, fr: fr || en, type, set, price, low, trend, ref: ref ?? null, refDays: refDays ?? 0, hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
+  const products = data.products.map(([id, en, fr, type, set, price, low, kw, trend, ref, refDays, tp]) => ({
+    id, en, fr: fr || en, type, set, price, low, trend, ref: ref ?? null, refDays: refDays ?? 0, img: tcgplayerImage(tp), hay: norm(`${en} ${fr} ${type} ${set} ${kw ?? ''}`),
   }));
   sealedCatalog = { updated: data.updated, products, byId: new Map(products.map((p) => [p.id, p])) };
   return sealedCatalog;
@@ -2174,7 +2174,7 @@ async function viewOpportunities() {
 
   const wishRows = wishes.map((w) => {
     const o = w.kind === 'scelle' ? sealedOpportunity(cat.byId.get(w.cardmarket_id)) : w.tcgdex_id ? cardOpp(w.tcgdex_id, w.variant) : null;
-    return o && { o, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url, cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
+    return o && { o, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? cat.byId.get(w.cardmarket_id)?.img : null), cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
   }).filter(Boolean);
   const seen = new Set();
   const ownedRows = owned.map((i) => {
@@ -2183,12 +2183,12 @@ async function viewOpportunities() {
     seen.add(key);
     const o = i.category === 'scelle' ? (i.cardmarket_id ? sealedOpportunity(cat.byId.get(i.cardmarket_id)) : null)
       : i.category === 'carte' && i.tcgdex_id && cards.has(i.tcgdex_id) ? cardOpp(i.tcgdex_id, i.variant) : null;
-    return o && { o, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url, href: `#/item/${i.id}`,
+    return o && { o, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? cat.byId.get(i.cardmarket_id)?.img : null), href: `#/item/${i.id}`,
       cm: i.category === 'scelle' ? i.cardmarket_id : cmOf(i.tcgdex_id, i.variant) };
   }).filter(Boolean);
   const catRows = cat.products.filter((p) => p.price >= OPP.sealedMin).map((p) => {
     const o = sealedOpportunity(p);
-    return o && { o, kind: 'Scellé', name: p.fr, sub: [sealedType(p), p.set, ownedSealed.has(p.id) ? 'tu en possèdes' : null].filter(Boolean).join(' · '), cm: p.id };
+    return o && { o, kind: 'Scellé', img: p.img, name: p.fr, sub: [sealedType(p), p.set, ownedSealed.has(p.id) ? 'tu en possèdes' : null].filter(Boolean).join(' · '), cm: p.id };
   }).filter(Boolean);
   const byDrop = (a, b) => b.o.drop - a.o.drop;
   [wishRows, ownedRows, catRows].forEach((r) => r.sort(byDrop));
@@ -2202,9 +2202,11 @@ async function viewOpportunities() {
         ${r.cm ? `<br><span class="small">${cardmarketLink(r.cm)}</span>` : ''}</span>
       <span class="price"><span class="opp ${r.o.drop >= OPP.strong ? 'strong' : ''}">${pct(r.o.drop)}</span><br><span class="sub">${r.o.drop >= OPP.strong ? 'forte décote' : 'décote'}</span></span>
     </div></li>`;
-  const section = (title, rows, empty, max = Infinity) => `<h2>${title}</h2>${rows.length
+  // Parties repliées : on les ouvre en touchant leur titre
+  const section = (title, rows, empty, max = Infinity) => `<details class="card oppsec"><summary><strong>${title}</strong>
+      <span class="muted small">${rows.length ? `${Math.min(rows.length, max)} décote${rows.length > 1 ? 's' : ''}` : 'aucune'}</span></summary>${rows.length
     ? `<ul class="list">${rows.slice(0, max).map(row).join('')}</ul>${rows.length > max ? `<p class="muted small">Les ${max} plus fortes décotes sur ${rows.length}.</p>` : ''}`
-    : `<p class="muted">${empty}</p>`}`;
+    : `<p class="muted">${empty}</p>`}</details>`;
   const refDays = Math.max(0, ...cat.products.map((p) => p.refDays));
   document.getElementById('opps').innerHTML = `
     <p class="muted small">Signaux à vérifier, pas des conseils d'achat : une baisse peut venir d'une réimpression, d'un engouement retombé ou d'une vente isolée.

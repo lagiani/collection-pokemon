@@ -286,3 +286,5 @@ table.assur.sum { max-width: 520px; font-size: 14px; }
 .list li .wrow a { display: inline; padding: 0; border: 0; }
 .opp { font-weight: 800; color: var(--accent); }
 .opp.strong { color: var(--up); }
+.oppsec summary { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; cursor: pointer; font-size: 1.05rem; }
+.oppsec[open] summary { margin-bottom: 6px; }

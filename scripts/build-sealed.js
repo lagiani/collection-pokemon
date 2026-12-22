@@ -102,6 +102,44 @@ export function pastPrices(days = 30) {
   return out;
 }
 
+// Images : le catalogue Cardmarket n'en fournit pas. On relie chaque produit au produit scellé TCGplayer
+// du même nom (tcgcsv.com, miroir public du catalogue TCGplayer), dont l'image est publique.
+// Appariement par mots communs ; il faut les mêmes nombres (années, nombre de boosters) et un écart net avec le 2e candidat.
+const TP_STOP = new Set(['pokemon', 'the', 'of', 'and', 'tcg', 'card', 'cards', 'sealed', 'set', 'pack']);
+function words(s) {
+  const t = s.replace(/[’']/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/\bbooster pack\b/g, 'booster').replace(/\b(\d+)[- ]pack\b/g, '$1pack');
+  // pluriels ramenés au singulier (« Tins » = « Tin », « Legends » = « Legend »)
+  return new Set(t.split(/[^a-z0-9]+/).filter((w) => w && !TP_STOP.has(w)).map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)));
+}
+async function tcgplayerSealed() {
+  const opts = { headers: { 'User-Agent': 'collection-pokemon' } };
+  const groups = (await fetchJson('https://tcgcsv.com/tcgplayer/3/groups', opts)).results;
+  const out = [];
+  for (let k = 0; k < groups.length; k += 8) {
+    const lists = await Promise.all(groups.slice(k, k + 8).map((g) =>
+      fetchJson(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/products`, opts).then((d) => d.results).catch(() => [])));
+    for (const p of lists.flat()) {
+      // Les cartes ont un numéro ou une rareté ; le reste est du scellé
+      if ((p.extendedData ?? []).some((e) => e.name === 'Number' || e.name === 'Rarity')) continue;
+      out.push({ id: p.productId, w: words(p.name) });
+    }
+  }
+  const index = new Map();
+  out.forEach((p, n) => p.w.forEach((w) => index.set(w, [...(index.get(w) ?? []), n])));
+  const digits = (ws) => [...ws].filter((w) => /^\d+$/.test(w)).sort().join(' ');
+  return (name) => {
+    const a = words(name), da = digits(a);
+    const scores = [...new Set([...a].flatMap((w) => index.get(w) ?? []))].map((n) => out[n])
+      .filter((p) => digits(p.w) === da)
+      .map((p) => {
+        const common = [...a].filter((w) => p.w.has(w)).length;
+        return { id: p.id, s: common / (a.size + p.w.size - common) };
+      }).sort((x, y) => y.s - x.s);
+    return scores[0]?.s >= 0.65 && !(scores[1]?.s > scores[0].s - 0.1) ? scores[0].id : null;
+  };
+}
+
 const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
@@ -124,6 +162,8 @@ async function main() {
 
   const setRx = sets.map(([en, fr]) => [new RegExp(`(^|[^\\w])${escapeRx(en)}(?=$|[^\\w])`, 'i'), en, fr]);
   const history = pastPrices(30);
+  const tcgplayerFor = await tcgplayerSealed().catch((e) => { console.log(`Images TCGplayer indisponibles : ${e.message}`); return () => null; });
+  let withImage = 0;
   const products = [];
   for (const p of catalog.products) {
     if (p.categoryName === 'Pokémon Coins') continue; // pièces : peu utiles, alourdissent le fichier
@@ -152,15 +192,18 @@ async function main() {
     const past = history.map((h) => h.prices.get(p.idProduct)).filter((v) => v > 0);
     const ref = past.length ? Math.round(median(past) * 100) / 100 : null;
     // [idProduct, nom Cardmarket, nom français, type, extension FR, prix (moyen de vente, à défaut tendance), plus bas, mots-clés, tendance,
-    //  médiane 30 jours, jours relevés]
+    //  médiane 30 jours, jours relevés, id produit TCGplayer (image)]
+    const tp = tcgplayerFor(p.name);
+    if (tp) withImage++;
     products.push([p.idProduct, p.name, alias === p.name ? '' : alias, CATEGORY_FR[p.categoryName] ?? 'Autre', setFr,
       trend != null ? Math.round(trend * 100) / 100 : null, g?.low > 0 ? g.low : null, [...keywords].join(' '), g?.trend > 0 ? g.trend : null,
-      ref, past.length || null]);
+      ref, past.length || null, tp]);
   }
   products.sort((a, b) => b[0] - a[0]); // les plus récents d'abord
 
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify({ updated: catalog.createdAt, products }));
+  console.log(`Images : ${withImage} produits reliés à TCGplayer.`);
   console.log(`Historique : ${history.length} jour(s) de prix relus (${history.map((h) => h.date).join(', ') || 'aucun'}).`);
   console.log(`${products.length} produits scellés écrits dans data/scelle.json (${Math.round(fs.statSync(OUT).size / 1024)} Ko).`);
 }
