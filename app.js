@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 96;
+const APP_VERSION = 97;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -784,6 +784,40 @@ function itemList(items, note = null) {
         <span class="sub">${esc(describe(i))}</span>${note ? `<br><span class="sub stale">${esc(note(i))}</span>` : ''}</span>
       <span class="price">${isSold(i) ? `${eur(proceedsOf(i))}<br><span class="sub">vendu</span>` : isOpened(i) ? `${costOf(i) != null ? eur(costOf(i)) : '—'}<br><span class="sub">ouvert</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
     </a></li>`).join('')}</ul>`;
+}
+
+// Reflet holo sur la photo d'une carte holo, reverse ou holo cosmos : suit l'inclinaison du téléphone,
+// ou le doigt posé sur la carte ; sans capteur, il balaie lentement la carte.
+const isHolo = (i) => i.category !== 'scelle' && ['holo', 'reverse', 'holo cosmos'].includes(i.variant);
+function holoEffect(el) {
+  if (!el) return;
+  const set = (x, y) => { // x, y entre 0 et 1
+    el.style.setProperty('--mx', `${(x * 100).toFixed(1)}%`);
+    el.style.setProperty('--my', `${(y * 100).toFixed(1)}%`);
+    el.style.setProperty('--rx', `${((0.5 - y) * 14).toFixed(2)}deg`);
+    el.style.setProperty('--ry', `${((x - 0.5) * 14).toFixed(2)}deg`);
+  };
+  set(0.5, 0.5);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  let sensor = false, touching = false;
+  const clamp = (v) => Math.min(1, Math.max(0, v));
+  const onTilt = (e) => {
+    if (!el.isConnected) { window.removeEventListener('deviceorientation', onTilt); return; }
+    if (e.gamma == null || touching) return;
+    if (!sensor) { sensor = true; el.classList.remove('auto'); }
+    // gamma : gauche-droite (−90 à 90), beta : avant-arrière (téléphone tenu vers ~45°)
+    set(clamp(0.5 + e.gamma / 50), clamp(0.5 + (e.beta - 45) / 50));
+  };
+  window.addEventListener('deviceorientation', onTilt);
+  const move = (e) => { const r = el.getBoundingClientRect(); set(clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)); };
+  el.addEventListener('pointerdown', (e) => { touching = true; el.classList.remove('auto'); move(e); });
+  el.addEventListener('pointermove', (e) => { if (touching || e.pointerType === 'mouse') { el.classList.remove('auto'); move(e); } });
+  const release = () => { touching = false; if (!sensor) el.classList.add('auto'); set(0.5, 0.5); };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointerleave', release);
+  el.addEventListener('pointercancel', release);
+  // Sans capteur au bout d'une seconde : balayage automatique
+  setTimeout(() => { if (!sensor && !touching && el.isConnected) el.classList.add('auto'); }, 1000);
 }
 
 // Catalogue en grille : photo, nom, valeur ; la tuile ouvre la fiche complète (même lien que la liste)
@@ -1934,7 +1968,10 @@ async function viewItem(id) {
 
   app.innerHTML = `
     <div class="stack">
-      ${img ? `<img class="big hero" referrerpolicy="no-referrer" onerror="${photo ? `this.onerror=null;this.src='${esc(photo)}'` : 'this.remove()'}" alt="${esc(i.name)}" src="${esc(img)}">` : ''}
+      ${img ? (() => {
+        const tag = `<img class="big hero" referrerpolicy="no-referrer" onerror="${photo ? `this.onerror=null;this.src='${esc(photo)}'` : '(this.closest(\'.holo\') || this).remove()'}" alt="${esc(i.name)}" src="${esc(img)}">`;
+        return isHolo(i) ? `<div class="holo">${tag}<span class="shine" aria-hidden="true"></span><span class="glare" aria-hidden="true"></span></div>` : tag;
+      })() : ''}
       <div class="itemhead">
         <h2>${flag(i.language)} ${esc(i.name)}</h2>
         ${chips.length ? `<div class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>` : ''}
@@ -2061,6 +2098,7 @@ async function viewItem(id) {
     </div>`;
 
   lineChart(document.getElementById('chart'), points, { label: `Valeur de ${i.name}` });
+  holoEffect(app.querySelector('.holo'));
   showCardmarketStats(i);
   if (isOpened(i)) hydrateThumbs();
 

@@ -372,3 +372,18 @@ details.fold { margin-bottom: 8px; }
 .oppbody h2 .small { font-weight: 400; }
 .ttile.sealed img.thumb:not(.logoimg) { background: #fff; }
 .list.grid li.sealed img.thumb { background: #fff; }
+/* Reflet holo (fiche d'une carte holo) */
+.holo { position: relative; max-width: 260px; margin: 4px auto 6px; border-radius: 14px; overflow: hidden; touch-action: pan-y;
+  transform: perspective(700px) rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)); transition: transform .15s ease-out; box-shadow: 0 12px 32px rgba(0,0,0,.55); }
+.holo .big.hero { margin: 0; max-width: 100%; box-shadow: none; border-radius: 0; }
+.holo .shine, .holo .glare { position: absolute; inset: 0; pointer-events: none; }
+.holo .shine { mix-blend-mode: color-dodge; opacity: .42;
+  background: repeating-linear-gradient(115deg, #ff0080 0%, #ffd400 8%, #00ffa0 16%, #00c8ff 24%, #a040ff 32%, #ff0080 40%);
+  background-size: 260% 260%; background-position: var(--mx, 50%) var(--my, 50%); filter: saturate(1.3) brightness(.75); }
+.holo .glare { mix-blend-mode: overlay; opacity: .8;
+  background: radial-gradient(circle at var(--mx, 50%) var(--my, 50%), rgba(255,255,255,.75) 0%, rgba(255,255,255,.15) 30%, transparent 60%); }
+.holo.auto .shine { animation: holosweep 6s ease-in-out infinite alternate; }
+.holo.auto .glare { animation: hologlare 6s ease-in-out infinite alternate; }
+@keyframes holosweep { from { background-position: 0% 30%; } to { background-position: 100% 70%; } }
+@keyframes hologlare { from { background-position: 0 0; transform: translateX(-30%); } to { transform: translateX(30%); } }
+@media (prefers-reduced-motion: reduce) { .holo { transform: none; } .holo.auto .shine, .holo.auto .glare { animation: none; } }
