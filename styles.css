@@ -165,7 +165,17 @@ table.simple td.num, table.simple th.num { text-align: right; }
   --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263; --cat-other: #6b6f78;
 }
 .donut { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 16px; align-items: center; }
-@media (max-width: 480px) { .donut { grid-template-columns: 1fr; } .donut .ring { max-width: 300px; width: 100%; margin: 0 auto; } }
+/* Téléphone : petit anneau à gauche, légende à droite */
+@media (max-width: 480px) {
+  .donut { grid-template-columns: 112px 1fr; gap: 12px; }
+  .donut .ring .center { padding: 0 16%; }
+  .donut .ring .c-label { font-size: .62rem; }
+  .donut .ring .c-value { font-size: .74rem; white-space: nowrap; }
+  .donut ul.legend { font-size: .78rem; }
+  .donut ul.legend li { grid-template-columns: 9px 1fr auto 2.9em; gap: 6px; padding: 3px 0; }
+  .donut ul.legend .sw { width: 9px; height: 9px; }
+  .donut .legend .lab { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
 .donut svg { width: 100%; height: auto; display: block; }
 .donut .seg { stroke: var(--surface); stroke-width: 2; stroke-linejoin: round; transition: opacity .15s; cursor: pointer; }
 /* Texte central en HTML (et non en texte SVG) : reste lisible même quand le navigateur force le mode sombre */
