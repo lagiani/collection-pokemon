@@ -1,6 +1,6 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
-import { TCGDEX, pickPrice, cardPriceStats, fetchCard, fetchSet, round2, PRICE_BASIS_DATE, ALERT, isAlert, movesAt } from './prix.js';
+import { TCGDEX, pickPrice, cardPriceStats, fetchCard, fetchSet, EN_PROMOS, round2, PRICE_BASIS_DATE, ALERT, isAlert, movesAt } from './prix.js';
 import { lineChart, donutChart } from './chart.js';
 import { sellerShares, UNKNOWN } from './vendeurs.js';
 
@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 89;
+const APP_VERSION = 90;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1253,7 +1253,7 @@ function ownedBySet(items) {
 
 function setStats(sets, owned) {
   const cards = sets.flatMap((s) => s.cards ?? []);
-  const mine = new Map(sets.flatMap((s) => [...(owned.get(s.id) ?? [])]));
+  const mine = new Map(sets.flatMap((s) => [...(owned.get(s.base ?? s.id) ?? [])]));
   const have = cards.filter((c) => mine.has(c.id)).length;
   return { cards, mine, total: cards.length, have, pct: cards.length ? (have / cards.length) * 100 : 0 };
 }
@@ -1292,18 +1292,33 @@ async function viewSets() {
     ...setGroups(sets).map((g) => ({ key: g.map((s) => s.id).join('+'), name: `${g[0].name} : set complet`, sub: `avec ${g.slice(1).map((s) => s.name).join(', ')}`, sets: g, group: true })),
     ...sets.filter((s) => owned.has(s.id)).map((s) => ({ key: s.id, name: s.name, sets: [s], group: false })),
   ].map((e) => ({ ...e, ...setStats(e.sets, owned) }))
+    // Une promo anglaise possédée ne fait pas apparaître sa série française à 0 %
+    .filter((e) => e.have > 0)
     .sort((a, b) => b.group - a.group || b.pct - a.pct || b.have - a.have);
   const el = document.getElementById('sets');
   if (!el) return;
   el.innerHTML = `
     <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
-    <div class="settiles">${entries.map((e) => `<a class="settile${e.pct >= 100 ? ' done' : ''}" href="#/set/${encodeURIComponent(e.key)}" title="${esc(e.name)}${e.sub ? ` (${esc(e.sub)})` : ''} : ${e.have} / ${e.total} cartes">
-      <div class="logo">${logoImg(logos[e.sets[0].id], 'setlogo tile')}</div>
+    <div class="settiles">${entries.map((e) => setTile(e, logos)).join('')}</div>
+    <h2>Promos anglaises</h2>
+    <p class="muted small">Promos sorties seulement en anglais, sans version française. Elles ne comptent dans aucune extension ni dans les totaux.</p>
+    <div class="settiles" id="enpromos">${skRep(6, () => skBox('150px'))}</div>
+    ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (${offlineSince || !navigator.onLine ? 'hors ligne : jamais ouverts avec du réseau sur ce téléphone' : 'TCGdex ne répond pas'}) : recharge la page${offlineSince || !navigator.onLine ? ' une fois le réseau revenu' : ''}.</p>` : ''}`;
+  // Promos anglaises : chargées après, sans retarder les extensions
+  const promo = (await Promise.allSettled(Object.keys(EN_PROMOS).map((b) => getSet(`en-${b}`))))
+    .filter((r) => r.status === 'fulfilled' && r.value.cards?.length).map((r) => r.value);
+  const box = document.getElementById('enpromos');
+  if (box) box.innerHTML = promo.length ? promo.map((s) => setTile({ key: s.id, name: s.name, sets: [s], ...setStats([s], owned) }, logos)).join('')
+    : '<p class="muted small">Promos anglaises indisponibles pour l\'instant (TCGdex ne répond pas).</p>';
+}
+
+function setTile(e, logos) {
+  return `<a class="settile${e.pct >= 100 ? ' done' : ''}" href="#/set/${encodeURIComponent(e.key)}" title="${esc(e.name)}${e.sub ? ` (${esc(e.sub)})` : ''} : ${e.have} / ${e.total} cartes">
+      <div class="logo">${logoImg(logos[e.sets[0].base ?? e.sets[0].id], 'setlogo tile')}</div>
       <div class="setname">${esc(e.name)}</div>
       <div class="pct">${fmtPct(e.pct)}</div>
       <div class="bar" role="img" aria-label="${fmtPct(e.pct)} acquis"><span style="width:${e.pct.toFixed(2)}%"></span></div>
-      <div class="cnt small muted">${e.have} / ${e.total}</div></a>`).join('')}</div>
-    ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (${offlineSince || !navigator.onLine ? 'hors ligne : jamais ouverts avec du réseau sur ce téléphone' : 'TCGdex ne répond pas'}) : recharge la page${offlineSince || !navigator.onLine ? ' une fois le réseau revenu' : ''}.</p>` : ''}`;
+      <div class="cnt small muted">${e.have} / ${e.total}</div></a>`;
 }
 
 // Fiches détaillées des cartes d'un set (variantes et prix), gardées 12 h sur le téléphone.
@@ -1389,7 +1404,7 @@ async function viewSet(key) {
 
   app.innerHTML = `
     <p><a href="#/sets">← Mes sets</a></p>
-    ${logoImg(logos[sets[0].id], 'setlogo big')}
+    ${logoImg(logos[sets[0].base ?? sets[0].id], 'setlogo big')}
     <h2>${esc(name)}</h2>
     <div class="seg" id="mode">
       <button data-m="cards" aria-pressed="true">Cartes</button>

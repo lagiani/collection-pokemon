@@ -61,10 +61,26 @@ export function round2(n) {
 
 // TCGdex a parfois des pannes de quelques secondes (« no available server ») :
 // on retente jusqu'à 3 fois, sauf si la carte n'existe pas (404).
-export const fetchCard = (id, delays) => fetchTcgdex('cards', id, delays);
+// Carte sans fiche française (promo anglaise) : fiche anglaise, mêmes identifiants
+export const fetchCard = (id, delays) => fetchTcgdex('cards', id, delays).catch(async (e) => {
+  if (!/ 404 /.test(e.message)) throw e;
+  const res = await fetch(`${TCGDEX.replace(/\/fr$/, '/en')}/cards/${encodeURIComponent(id)}`).catch(() => null);
+  if (!res?.ok) throw e;
+  return res.json();
+});
+// Promos sorties seulement en anglais, regroupées par époque (set « en-<id> ») : rangées à part des extensions
+export const EN_PROMOS = { basep: 'Black Star Promos Wizards', np: 'Promos Nintendo', dpp: 'Promos DP', swshp: 'Promos SWSH', svp: 'Promos SV', mep: 'Promos ME' };
+async function fetchEnPromos(id, delays) {
+  const base = id.slice(3);
+  const [fr, res] = await Promise.all([fetchTcgdex('sets', base, delays), fetch(`${TCGDEX.replace(/\/fr$/, '/en')}/sets/${encodeURIComponent(base)}`)]);
+  if (!res.ok) throw new Error(`TCGdex ${res.status} pour ${id}`);
+  const en = await res.json(), frIds = new Set((fr.cards ?? []).map((c) => c.id));
+  return { ...en, id, base, name: `${EN_PROMOS[base]} anglaises`, cards: (en.cards ?? []).filter((c) => !frIds.has(c.id)) };
+}
 // Quelques sets anciens n'ont pas de fiche française chez TCGdex (ex. Arceus, pl4) alors que leurs cartes en ont une :
 // on prend alors la fiche anglaise (mêmes identifiants de cartes) pour que la page Sets puisse les compter.
-export const fetchSet = (id, delays) => fetchTcgdex('sets', id, delays).catch(async (e) => {
+export const fetchSet = (id, delays) => (id.startsWith('en-') ? fetchEnPromos(id, delays) : fetchTcgdex('sets', id, delays)).catch(async (e) => {
+  if (id.startsWith('en-')) throw e;
   if (!/ 404 /.test(e.message)) throw e;
   const res = await fetch(`${TCGDEX.replace(/\/fr$/, '/en')}/sets/${encodeURIComponent(id)}`).catch(() => null);
   if (!res?.ok) throw e;
