@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 103;
+const APP_VERSION = 104;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -101,6 +101,19 @@ async function altImageByName(name, setId) {
 }
 // Par identifiant de carte : nom TCGdex pris dans la fiche du set (gardée sur le téléphone), sinon dans la fiche de la carte
 async function altImage(cardId) {
+  // 1) la même carte en anglais (même illustration, même numéro), 2) la même carte chez TCGplayer, 3) une autre édition
+  const key = `altimg:id:${cardId}`;
+  let same = null;
+  try { same = localStorage.getItem(key); } catch { /* stockage indisponible */ }
+  if (same == null) {
+    const en = await fetch(`${TCGDEX.replace(/\/fr$/, '/en')}/cards/${encodeURIComponent(cardId)}`).then((r) => (r.ok ? r.json() : null)).catch(() => undefined);
+    if (en !== undefined) {
+      const tp = (en?.variants_detailed ?? []).map((v) => v?.thirdParty?.tcgplayer).find(Boolean);
+      same = en?.image ?? (tp ? `https://tcgplayer-cdn.tcgplayer.com/product/${tp}_in_400x400.jpg` : '');
+      try { localStorage.setItem(key, same); } catch { /* stockage plein */ }
+    }
+  }
+  if (same) return same;
   const setId = setIdOf(cardId);
   const set = await getSet(setId).catch(() => null);
   const name = set?.cards?.find((c) => c.id === cardId)?.name ?? (await fetchCard(cardId).catch(() => null))?.name;
