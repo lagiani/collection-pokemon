@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 102;
+const APP_VERSION = 103;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -408,18 +408,21 @@ async function viewSearch() {
     hydrateThumbs();
     const ownedIds = new Set(items.filter((i) => !isOut(i)).map((i) => i.tcgdex_id).filter(Boolean));
     const ownedCm = new Set(items.filter((i) => !isOut(i) && i.category === 'scelle').map((i) => i.cardmarket_id));
-    const [cards, sealedRaw] = await Promise.all([searchCards(q).catch(() => null), searchSealed(q).catch(() => [])]);
+    const [cards, sealedRaw, logos] = await Promise.all([searchCards(q).catch(() => null), searchSealed(q).catch(() => []), getSetLogos().catch(() => ({}))]);
+    const logoOf = (p) => String((p.setId && logos[p.setId]) ?? '').split(' ').filter(Boolean).map(imgUrl);
     // Scellé : produits rattachés à une extension (éditions européennes) d'abord, puis du plus cher au moins cher
     const sealed = [...sealedRaw].sort((a, b) => (!!b.set - !!a.set) || (b.price ?? 0) - (a.price ?? 0));
     if (me !== seq || !out.isConnected) return;
     const cardHtml = cards == null ? '<p class="muted small">TCGdex ne répond pas : réessaie plus tard.</p>' : cards.length ? `<div class="results">${cards.slice(0, 24).map((c) => `
       <a href="#/ajouter/${encodeURIComponent(c.id)}" title="Ajouter cette carte">
-        ${c.image ? `<img loading="lazy" alt="" src="${esc(imgUrl(c.image))}" onerror="thumbFail(this)" data-card="${esc(c.id)}" data-name="${esc(c.name)}">` : `<span class="thumb" data-card="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)}</span>`}
+        ${c.image ? `<img loading="lazy" alt="" src="${esc(imgUrl(c.image))}" onerror="thumbFail(this)" data-card="${esc(c.id)}" data-name="${esc(c.name)}">` : `<span class="noimg" data-card="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)}</span>`}
         <div class="cap">${esc(c.name)}<br><span class="muted">${esc(c.localId)} · ${esc(setIdOf(c.id))}</span>${ownedIds.has(c.id) ? '<br><strong class="up">✓ possédée</strong>' : ''}</div></a>`).join('')}</div>
       ${cards.length > 24 ? '<p class="muted small">Les 24 premières : ajoute un numéro (ex. « Pikachu 173 ») pour affiner.</p>' : ''}
       <p class="muted small">Touche une carte pour l'ajouter à ta collection.</p>` : '<p class="muted small">Aucune carte trouvée.</p>';
     const sealedHtml = sealed.length ? `<ul class="list">${sealed.slice(0, 15).map((p) => `<li><a href="${esc(cardmarketUrl(p.id))}" target="_blank" rel="noopener">
-        ${p.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb'}))" alt="" src="${esc(imgUrl(p.img))}">` : '<span class="thumb">Scellé</span>'}
+        ${p.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(sealedType(p))}" data-alt="${esc(logoOf(p).join(' '))}" src="${esc(imgUrl(p.img))}">`
+          : logoOf(p).length ? `<span class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(sealedType(p))}" data-alt="${esc(logoOf(p).slice(1).join(' '))}" src="${esc(logoOf(p)[0])}"></span>`
+          : `<span class="thumb">${esc(sealedType(p))}</span>`}
         <span><span class="name">${esc(p.fr)}</span><br><span class="sub">${esc([sealedType(p), p.set, ownedCm.has(p.id) ? '✓ tu en possèdes' : null].filter(Boolean).join(' · '))}</span></span>
         <span class="price">${p.price != null ? eur(p.price) : '—'}<br><span class="sub">Cardmarket ›</span></span></a></li>`).join('')}</ul>` : '<p class="muted small">Aucun produit scellé trouvé.</p>';
     out.innerHTML = head() + section('Toutes les cartes', cards?.length ?? '', cardHtml) + section('Scellé Cardmarket', sealed.length, sealedHtml);
@@ -935,9 +938,9 @@ async function hydrateThumbs() {
     const url = await photoUrl(el.dataset.photo);
     if (url) el.outerHTML = `<img class="thumb" alt="" src="${esc(url)}">`;
   }
-  for (const el of app.querySelectorAll('span.thumb[data-card]')) {
+  for (const el of app.querySelectorAll('span.thumb[data-card], span.noimg[data-card]')) {
     const url = await altImage(el.dataset.card);
-    if (url && el.isConnected) el.outerHTML = `<img class="thumb" loading="lazy" alt="" onerror="this.remove()" src="${esc(imgUrl(url))}">`;
+    if (url && el.isConnected) el.outerHTML = `<img${el.classList.contains('thumb') ? ' class="thumb"' : ''} loading="lazy" alt="" onerror="this.remove()" src="${esc(imgUrl(url))}">`;
   }
 }
 
