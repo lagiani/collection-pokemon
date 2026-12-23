@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 91;
+const APP_VERSION = 92;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -61,6 +61,12 @@ function parseImageUrl(v) {
   return u.href;
 }
 // Vignette dont l'image ne s'affiche pas (site qui bloque, image supprimée) : photo personnelle, sinon case vide
+// Tuile : image en échec → logo de secours (data-alt), sinon le nom du produit
+window.tileImgFail = (el) => {
+  if (el.dataset.alt) { el.src = el.dataset.alt; el.dataset.alt = ''; el.classList.add('logoimg'); return; }
+  el.onerror = null;
+  el.replaceWith(Object.assign(document.createElement('span'), { className: 'thumb', textContent: el.dataset.name ?? '' }));
+};
 window.thumbFail = async (el) => {
   el.onerror = null;
   const path = el.dataset.photo;
@@ -2366,7 +2372,8 @@ async function viewOpportunities() {
   app.innerHTML = `<h2>Opportunités d'achat</h2><div id="opps"><p class="muted small">Recherche des décotes…</p></div>`;
   const [items, cat, wishes, logos] = await Promise.all([loadItems(), getSealedCatalog(), loadWishes().catch(() => []), getSetLogos()]);
   // Image d'un produit du catalogue : photo TCGplayer, à défaut logo de son extension
-  const sealedImg = (p) => p?.img ?? (p?.setId && logos[p.setId] ? { logo: logos[p.setId] } : null);
+  // Photo TCGplayer avec le logo en secours si elle ne se charge pas
+  const sealedImg = (p) => (p?.img ? { src: p.img, alt: p.setId ? String(logos[p.setId] ?? '').split(' ')[0] : '' } : p?.setId && logos[p.setId] ? { logo: logos[p.setId] } : null);
   const owned = items.filter((i) => !isOut(i));
   const ownedSealed = new Set(owned.filter((i) => i.category === 'scelle' && i.cardmarket_id).map((i) => i.cardmarket_id));
   // Cartes à interroger : souhaits, et cartes possédées d'au moins 5 € (les petites cartes ont des prix trop bruités)
@@ -2428,7 +2435,7 @@ async function viewOpportunities() {
   const row = (r) => `<li class="ttile">
       <a class="timg" href="${r.href ?? (r.cm ? cardmarketUrl(r.cm) : '#')}"${r.href ? '' : ' target="_blank" rel="noopener"'}>
         ${r.img?.logo ? `<span class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(imgUrl(r.img.logo))}"></span>`
-          : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(r.img))}">` : `<span class="thumb">${esc(r.name)}</span>`}
+          : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(r.name)}" data-alt="${esc(r.img.alt ? imgUrl(r.img.alt) : '')}" src="${esc(imgUrl(r.img.src ?? r.img))}">` : `<span class="thumb">${esc(r.name)}</span>`}
         <span class="badge opp ${r.o.drop >= OPP.strong ? 'strong' : ''}">${pct(r.o.drop)}</span></a>
       <div class="tname">${r.flag ? `${flag(r.flag)} ` : ''}${esc(r.name)}</div>
       ${r.sub ? `<div class="tsub">${esc(r.sub)}</div>` : ''}
@@ -2437,23 +2444,41 @@ async function viewOpportunities() {
       ${r.cm ? `<div class="small">${cardmarketLink(r.cm, 'Cardmarket ›')}</div>` : ''}
     </li>`;
   // Parties repliées : on les ouvre en touchant leur titre
-  const section = (title, rows, empty, max = Infinity) => `<details class="card oppsec"><summary><strong>${title}</strong>
-      <span class="muted small">${rows.length ? `${Math.min(rows.length, max)} décote${rows.length > 1 ? 's' : ''}` : 'aucune'}</span></summary>${rows.length
+  // Rubriques : une tuile chacune (nombre de décotes, la plus forte) ; la tuile touchée affiche ses produits dessous
+  const sections = [
+    ['souhaits', 'Mes souhaits', wishRows, wishes.length ? 'Aucun de tes souhaits n\'est en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y ce que tu cherches pour être prévenu ici.'],
+    ['possede', 'Ma collection', ownedRows, 'Aucun produit ni aucune carte de ta collection n\'est en décote aujourd\'hui.'],
+    ['scelle', 'Catalogue scellé', catRows, null, OPP.catalogMax, 'dès 20 €'],
+    ['cartes', 'Catalogue cartes', cardRows, null, OPP.catalogMax, 'dès 30 €, EN/FR et JP'],
+  ];
+  const secTile = ([k, title, rows, , max = Infinity]) => `<button class="tile" type="button" data-sec="${k}" aria-pressed="false">
+      <div class="label">${title}</div><div class="val">${Math.min(rows.length, max)}</div>
+      <div class="sub">${rows.length ? `jusqu'à ${pct(rows[0].o.drop)}` : 'aucune décote'}</div></button>`;
+  const secBody = ([k, title, rows, empty, max = Infinity, note]) => `<section class="oppbody" data-sec="${k}" hidden>
+      <h2>${title}${note ? ` <span class="muted small">${note}</span>` : ''}</h2>${rows.length
     ? `<ul class="tgrid">${rows.slice(0, max).map(row).join('')}</ul>${rows.length > max ? `<p class="muted small">Les ${max} plus fortes décotes sur ${rows.length}.</p>` : ''}`
-    : `<p class="muted">${empty}</p>`}</details>`;
+    : `<p class="muted">${empty}</p>`}</section>`;
   const refDays = Math.max(0, ...cat.products.map((p) => p.refDays));
+  sections[2][3] = refDays < OPP.minDays ? `Pas encore assez d'historique (${refDays} relevés, il en faut ${OPP.minDays}).` : 'Aucune décote dans le catalogue aujourd\'hui.';
+  sections[3][3] = deals ? 'Aucune carte en décote aujourd\'hui.' : 'Catalogue des cartes pas encore calculé : il le sera au prochain relevé du matin.';
   document.getElementById('opps').innerHTML = `
     <p class="muted small">Signaux à vérifier, pas des conseils d'achat : une baisse peut venir d'une réimpression, d'un engouement retombé ou d'une vente isolée.
       Prix Cardmarket toutes langues et tous états confondus. Décote dès ${Math.round(OPP.min * 100)} %, forte décote dès ${Math.round(OPP.strong * 100)} %, confirmée par la tendance Cardmarket.
       Sur chaque tuile : prix actuel, puis prix de référence barré.</p>
-    ${section('Ta liste de souhaits', wishRows, wishes.length ? 'Aucun de tes souhaits n\'est en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y ce que tu cherches pour être prévenu ici.')}
-    ${section('Ce que tu possèdes déjà', ownedRows, 'Aucun produit ni aucune carte de ta collection n\'est en décote aujourd\'hui.')}
-    ${section('Catalogue scellé (20 € et plus)', catRows, refDays < OPP.minDays ? `Pas encore assez d'historique (${refDays} relevés, il en faut ${OPP.minDays}).` : 'Aucune décote dans le catalogue aujourd\'hui.', OPP.catalogMax)}
-    ${section('Catalogue cartes (30 € et plus, EN/FR et JP)', cardRows, deals ? 'Aucune carte en décote aujourd\'hui.' : 'Catalogue des cartes pas encore calculé : il le sera au prochain relevé du matin.', OPP.catalogMax)}
+    <div class="tiles opptiles">${sections.map(secTile).join('')}</div>
+    ${sections.map(secBody).join('')}
     <p class="muted small">Scellé : prix moyen de vente du jour comparé à la médiane des 30 derniers jours (historique relevé depuis le 6 décembre 2026, ${refDays} relevés au plus aujourd'hui).
       Cartes : moyenne des ventes sur 7 jours comparée à celle sur 30 jours, pour tes souhaits et tes cartes d'au moins ${OPP.cardMin} € ; tes cartes suivies par le guide Cardmarket : prix du jour comparé à la moyenne 30 jours.
       Catalogue cartes : toutes époques, extensions internationales (anglais, français et autres langues européennes partagent la même fiche Cardmarket) et japonaises ; baisse entre 15 et 60 % confirmée par la vente de la veille et la tendance.
       Cardmarket ne publie pas de prix par état : pour approcher l'Excellent / Near Mint, une carte dont l'offre la moins chère vaut moins de 40 % de sa moyenne 30 jours est écartée (signe d'exemplaires abîmés qui faussent les moyennes). Gradées : non couvertes, faute de source de prix pour tout le marché.</p>`;
+  document.querySelector('.opptiles').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-sec]');
+    if (!t) return;
+    const open = t.getAttribute('aria-pressed') !== 'true';
+    document.querySelectorAll('.opptiles [data-sec]').forEach((b) => b.setAttribute('aria-pressed', open && b === t));
+    document.querySelectorAll('.oppbody').forEach((b) => { b.hidden = !(open && b.dataset.sec === t.dataset.sec); });
+    if (open) document.querySelector(`.oppbody[data-sec="${t.dataset.sec}"]`).scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
 }
 
 const WISH_TABLE_MISSING = /wishlist|relation|schema cache|does not exist/i;

@@ -354,3 +354,9 @@ details.fold { margin-bottom: 8px; }
 .ttile .tprice s { color: var(--ink-2); font-size: .75rem; }
 .ttile .small { font-size: .72rem; margin-top: auto; }
 .ttile .badge.opp { background: rgba(10,12,16,.82); }
+.ttile img.thumb.logoimg { object-fit: contain; padding: 14px; background: var(--line); }
+.opptiles { grid-template-columns: repeat(2, 1fr); margin: 10px 0 4px; }
+.opptiles button.tile { font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.opptiles button.tile[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
+.opptiles .sub { font-size: .75rem; color: var(--ink-2); }
+.oppbody h2 .small { font-weight: 400; }

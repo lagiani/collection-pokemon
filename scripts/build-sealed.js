@@ -202,9 +202,10 @@ async function main() {
     const past = history.map((h) => h.prices.get(p.idProduct)).filter((v) => v > 0);
     const ref = past.length ? Math.round(median(past) * 100) / 100 : null;
     // [idProduct, nom Cardmarket, nom français, type, extension FR, prix (moyen de vente, à défaut tendance), plus bas, mots-clés, tendance,
-    //  médiane 30 jours, jours relevés, id produit TCGplayer (image), à défaut extension TCGdex (logo)]
+    //  médiane 30 jours, jours relevés, id produit TCGplayer (image), extension TCGdex (logo, image de secours)]
     const tp = LOCAL_IMG.has(p.idProduct) ? `data/img/scelle/${p.idProduct}.jpg` : TP_MANUAL[p.idProduct] ?? tcgplayerFor(p.name);
-    const setId = tp ? null : setIds.find(([rx]) => rx.test(p.name))?.[1] ?? null;
+    // Extension aussi pour les produits avec photo : son logo remplace une photo TCGplayer introuvable
+    const setId = setIds.find(([rx]) => rx.test(p.name))?.[1] ?? null;
     if (tp) withImage++;
     products.push([p.idProduct, p.name, alias === p.name ? '' : alias, CATEGORY_FR[p.categoryName] ?? 'Autre', setFr,
       trend != null ? Math.round(trend * 100) / 100 : null, g?.low > 0 ? g.low : null, [...keywords].join(' '), g?.trend > 0 ? g.trend : null,
