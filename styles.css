@@ -393,3 +393,7 @@ details.fold { margin-bottom: 8px; }
 .results .missing .wishbtn.on { color: var(--up); }
 .wgroup h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 18px 0 4px; font-size: 1rem; }
 .wgroup h3 .link { margin-left: auto; }
+/* Recherche globale */
+a.eye { text-decoration: none; }
+#gq { width: 100%; margin-bottom: 6px; }
+.gsec h3 { margin: 18px 0 6px; font-size: 1rem; }

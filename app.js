@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 101;
+const APP_VERSION = 102;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -371,7 +371,63 @@ const routes = {
   acompleter: viewTodo,
   lot: viewBulk,
   assurance: viewInsurance,
+  recherche: viewSearch,
 };
+
+// ---------------------------------------------------------------------------
+// Recherche globale (loupe de l'en-tête) : ma collection, mes souhaits, toutes les cartes (TCGdex), le scellé (Cardmarket)
+// ---------------------------------------------------------------------------
+let searchQ = '';
+async function viewSearch() {
+  app.innerHTML = `
+    <h2>Rechercher</h2>
+    <input id="gq" type="search" placeholder="Nom, extension ou numéro (ex. Dracaufeu, Pikachu 173, Célébrations)" autocomplete="off" value="${esc(searchQ)}">
+    <div id="gres"><p class="muted small">Cherche à la fois dans ta collection, tes souhaits, toutes les cartes et le scellé Cardmarket.</p></div>`;
+  const input = document.getElementById('gq'), out = document.getElementById('gres');
+  input.focus();
+  const [items, wishes] = await Promise.all([loadItems(), loadWishes().catch(() => [])]);
+  const has = (hay, words) => words.every((w) => hay.includes(w));
+  let seq = 0, timer = null;
+  const run = async () => {
+    const q = input.value.trim(), me = ++seq;
+    searchQ = q;
+    if (q.length < 2) { out.innerHTML = '<p class="muted small">Tape au moins 2 caractères.</p>'; return; }
+    const words = norm(q).split(/\s+/).filter(Boolean);
+    const mine = items.filter((i) => has(norm(`${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.product_type ?? ''} ${i.tcgdex_id ?? ''}`), words))
+      .sort((a, b) => (b.current?.value ?? 0) * b.quantity - (a.current?.value ?? 0) * a.quantity);
+    const wish = wishes.filter((w) => has(norm(`${w.name} ${w.set_name ?? ''} ${w.card_number ?? ''}`), words));
+    const section = (title, n, body, more = '') => `<section class="gsec"><h3>${title} <span class="muted small">${n}</span></h3>${body}${more}</section>`;
+    const head = () => `
+      ${section('Ma collection', mine.length, mine.length ? itemList(mine.slice(0, 20)) : '<p class="muted small">Rien dans ta collection.</p>',
+        mine.length > 20 ? '<p class="muted small">Les 20 plus précieux ; affine ta recherche ou utilise le Catalogue pour tout voir.</p>' : '')}
+      ${section('Mes souhaits', wish.length, wish.length ? `<ul class="list">${wish.slice(0, 10).map((w) => `<li><a href="#/souhaits">
+        ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer"${cardAttr(w)} onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<span class="thumb"${cardAttr(w)}></span>`}
+        <span><span class="name">${flag(w.language)} ${esc(w.name)}</span><br><span class="sub">${esc([w.set_name, w.card_number].filter(Boolean).join(' · '))}</span></span>
+        <span class="price"><span class="sub">cible</span><br>${w.target_price != null ? eur(w.target_price) : '—'}</span></a></li>`).join('')}</ul>` : '<p class="muted small">Aucun souhait.</p>')}`;
+    out.innerHTML = head() + section('Toutes les cartes', '…', skeleton('list')) + section('Scellé Cardmarket', '…', skeleton('list'));
+    hydrateThumbs();
+    const ownedIds = new Set(items.filter((i) => !isOut(i)).map((i) => i.tcgdex_id).filter(Boolean));
+    const ownedCm = new Set(items.filter((i) => !isOut(i) && i.category === 'scelle').map((i) => i.cardmarket_id));
+    const [cards, sealedRaw] = await Promise.all([searchCards(q).catch(() => null), searchSealed(q).catch(() => [])]);
+    // Scellé : produits rattachés à une extension (éditions européennes) d'abord, puis du plus cher au moins cher
+    const sealed = [...sealedRaw].sort((a, b) => (!!b.set - !!a.set) || (b.price ?? 0) - (a.price ?? 0));
+    if (me !== seq || !out.isConnected) return;
+    const cardHtml = cards == null ? '<p class="muted small">TCGdex ne répond pas : réessaie plus tard.</p>' : cards.length ? `<div class="results">${cards.slice(0, 24).map((c) => `
+      <a href="#/ajouter/${encodeURIComponent(c.id)}" title="Ajouter cette carte">
+        ${c.image ? `<img loading="lazy" alt="" src="${esc(imgUrl(c.image))}" onerror="thumbFail(this)" data-card="${esc(c.id)}" data-name="${esc(c.name)}">` : `<span class="thumb" data-card="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)}</span>`}
+        <div class="cap">${esc(c.name)}<br><span class="muted">${esc(c.localId)} · ${esc(setIdOf(c.id))}</span>${ownedIds.has(c.id) ? '<br><strong class="up">✓ possédée</strong>' : ''}</div></a>`).join('')}</div>
+      ${cards.length > 24 ? '<p class="muted small">Les 24 premières : ajoute un numéro (ex. « Pikachu 173 ») pour affiner.</p>' : ''}
+      <p class="muted small">Touche une carte pour l'ajouter à ta collection.</p>` : '<p class="muted small">Aucune carte trouvée.</p>';
+    const sealedHtml = sealed.length ? `<ul class="list">${sealed.slice(0, 15).map((p) => `<li><a href="${esc(cardmarketUrl(p.id))}" target="_blank" rel="noopener">
+        ${p.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'thumb'}))" alt="" src="${esc(imgUrl(p.img))}">` : '<span class="thumb">Scellé</span>'}
+        <span><span class="name">${esc(p.fr)}</span><br><span class="sub">${esc([sealedType(p), p.set, ownedCm.has(p.id) ? '✓ tu en possèdes' : null].filter(Boolean).join(' · '))}</span></span>
+        <span class="price">${p.price != null ? eur(p.price) : '—'}<br><span class="sub">Cardmarket ›</span></span></a></li>`).join('')}</ul>` : '<p class="muted small">Aucun produit scellé trouvé.</p>';
+    out.innerHTML = head() + section('Toutes les cartes', cards?.length ?? '', cardHtml) + section('Scellé Cardmarket', sealed.length, sealedHtml);
+    hydrateThumbs();
+  };
+  input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 350); });
+  if (searchQ.length >= 2) run();
+}
 
 // Emplacements gris animés pendant un chargement, à la forme de la page attendue
 const skBox = (h, w = '100%', more = '') => `<div class="sk" style="height:${h};width:${w}${more}"></div>`;
@@ -391,7 +447,7 @@ function skeleton(kind) {
   }[kind] ?? '';
   return `<div class="skel" aria-busy="true"><span class="sr">Chargement…</span>${inner}</div>`;
 }
-const SK_ROUTE = { '': 'dash', catalogue: 'grid', item: 'item', sets: 'sets', set: 'grid', opportunites: 'list', souhaits: 'list', acompleter: 'list', vendeurs: 'list' };
+const SK_ROUTE = { recherche: 'list', '': 'dash', catalogue: 'grid', item: 'item', sets: 'sets', set: 'grid', opportunites: 'list', souhaits: 'list', acompleter: 'list', vendeurs: 'list' };
 
 async function route(keepScroll = false) {
   if (!user) return viewLogin();
@@ -3406,6 +3462,7 @@ sb.auth.onAuthStateChange((_event, session) => {
   document.getElementById('nav').hidden = !user;
   document.getElementById('logout').hidden = !user;
   discretBtn.hidden = !user;
+  document.getElementById('searchbtn').hidden = !user;
   // Hors du rappel : appeler Supabase depuis onAuthStateChange peut bloquer la session
   setTimeout(route, 0);
 });
