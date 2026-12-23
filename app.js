@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 88;
+const APP_VERSION = 89;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1258,14 +1258,17 @@ function setStats(sets, owned) {
   return { cards, mine, total: cards.length, have, pct: cards.length ? (have / cards.length) * 100 : 0 };
 }
 
-// Un set et ses sous-sets sortis le même jour (ex. 30ᵉ Anniversaire et sa Collection Classique)
+// Un set et ses sous-séries, rangées à part chez TCGdex : Collection Classique (Célébrations, 30ᵉ Anniversaire),
+// Galerie des Dresseurs, Voûte chromatique, Galerie de Galar
+const SUBSETS = { cel25: ['cel25cc'], '30th': ['30th-c'], 'swsh4.5': ['swsh4.5sv'], swsh9: ['swsh9tg'], swsh10: ['swsh10tg'],
+  swsh11: ['swsh11tg'], swsh12: ['swsh12tg'], 'swsh12.5': ['swsh12.5gg'] };
+const SUBSET_PARENT = Object.fromEntries(Object.entries(SUBSETS).flatMap(([p, subs]) => subs.map((s) => [s, p])));
+// Sets à charger pour la page Sets : ceux où j'ai une carte, plus leur set principal ou leurs sous-séries
+const withSubsets = (ids) => [...new Set([...ids].flatMap((id) => { const p = SUBSET_PARENT[id] ?? id; return [id, p, ...(SUBSETS[p] ?? [])]; }))];
 function setGroups(sets) {
-  const groups = [];
-  for (const s of sets) {
-    const subs = sets.filter((t) => t.id.startsWith(`${s.id}-`) && t.releaseDate === s.releaseDate);
-    if (subs.length) groups.push([s, ...subs]);
-  }
-  return groups;
+  const byId = new Map(sets.map((s) => [s.id, s]));
+  return Object.entries(SUBSETS).map(([p, subs]) => [byId.get(p), ...subs.map((s) => byId.get(s))].filter(Boolean))
+    .filter((g) => g.length > 1 && g[0].id in SUBSETS);
 }
 
 function progress({ have, total, pct }, unit = 'carte') {
@@ -1281,12 +1284,13 @@ async function viewSets() {
     return;
   }
   app.innerHTML = `<h2>Mes sets</h2><div id="sets">${skeleton('sets')}</div>`;
-  const [res, logos] = await Promise.all([Promise.allSettled([...owned.keys()].map((id) => getSet(id))), getSetLogos()]);
+  const wanted = withSubsets(owned.keys());
+  const [res, logos] = await Promise.all([Promise.allSettled(wanted.map((id) => getSet(id))), getSetLogos()]);
   const sets = res.filter((r) => r.status === 'fulfilled').map((r) => r.value);
-  const failed = res.length - sets.length;
+  const failed = res.filter((r, k) => r.status !== 'fulfilled' && owned.has(wanted[k])).length;
   const entries = [
     ...setGroups(sets).map((g) => ({ key: g.map((s) => s.id).join('+'), name: `${g[0].name} : set complet`, sub: `avec ${g.slice(1).map((s) => s.name).join(', ')}`, sets: g, group: true })),
-    ...sets.map((s) => ({ key: s.id, name: s.name, sets: [s], group: false })),
+    ...sets.filter((s) => owned.has(s.id)).map((s) => ({ key: s.id, name: s.name, sets: [s], group: false })),
   ].map((e) => ({ ...e, ...setStats(e.sets, owned) }))
     .sort((a, b) => b.group - a.group || b.pct - a.pct || b.have - a.have);
   const el = document.getElementById('sets');
