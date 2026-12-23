@@ -1,30 +1,17 @@
 :root {
-  --bg: #f6f6f4;
-  --surface: #ffffff;
-  --ink: #1b1c1f;
-  --ink-2: #5d6068;
-  --line: #e3e3df;
-  --accent: #1d4fb8;
-  --accent-ink: #ffffff;
-  --series: #2f6bd9;
-  --up: #1c7c3c;
-  --down: #b3261e;
+  /* Thème sombre imposé : le navigateur n'assombrit plus l'app lui-même (couleurs, dessins et images restent intacts) */
+  --bg: #16171a;
+  --surface: #202227;
+  --ink: #eceef2;
+  --ink-2: #a3a7b0;
+  --line: #33363d;
+  --accent: #6f9cff;
+  --accent-ink: #0e1626;
+  --series: #7aa7ff;
+  --up: #5cc17c;
+  --down: #ff8a80;
   --radius: 14px;
-  color-scheme: light dark;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #16171a;
-    --surface: #202227;
-    --ink: #eceef2;
-    --ink-2: #a3a7b0;
-    --line: #33363d;
-    --accent: #6f9cff;
-    --accent-ink: #0e1626;
-    --series: #7aa7ff;
-    --up: #5cc17c;
-    --down: #ff8a80;
-  }
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -162,16 +149,10 @@ table.simple td.num, table.simple th.num { text-align: right; }
 }
 .notice { border-left: 3px solid var(--accent); padding: 8px 12px; background: var(--surface); border-radius: 0 8px 8px 0; font-size: .9rem; }
 
-/* Palette catégorielle (ordre fixe), clair puis sombre */
+/* Palette catégorielle (ordre fixe) */
 :root {
-  --cat-1: #257de0; --cat-2: #f47230; --cat-3: #00b894; --cat-4: #f2a600;
-  --cat-5: #ee7fac; --cat-6: #008a17; --cat-7: #6a4ce2; --cat-8: #ec4647; --cat-other: #a3a7b0;
-}
-@media (prefers-color-scheme: dark) {
-  :root {
-    --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
-    --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263; --cat-other: #6b6f78;
-  }
+  --cat-1: #338ced; --cat-2: #e76624; --cat-3: #00a888; --cat-4: #d28e05;
+  --cat-5: #e24d8b; --cat-6: #0aac23; --cat-7: #9887ef; --cat-8: #eb6263; --cat-other: #6b6f78;
 }
 .donut { display: grid; grid-template-columns: minmax(150px, 220px) 1fr; gap: 16px; align-items: center; }
 @media (max-width: 480px) { .donut { grid-template-columns: 1fr; } .donut .ring { max-width: 300px; width: 100%; margin: 0 auto; } }
