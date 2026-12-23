@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 93;
+const APP_VERSION = 94;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -63,7 +63,8 @@ function parseImageUrl(v) {
 // Vignette dont l'image ne s'affiche pas (site qui bloque, image supprimée) : photo personnelle, sinon case vide
 // Tuile : image en échec → logo de secours (data-alt), sinon le nom du produit
 window.tileImgFail = (el) => {
-  if (el.dataset.alt) { el.src = el.dataset.alt; el.dataset.alt = ''; el.classList.add('logoimg'); return; }
+  const alt = (el.dataset.alt ?? '').split(' ').filter(Boolean);
+  if (alt.length) { el.dataset.alt = alt.slice(1).join(' '); el.classList.add('logoimg'); el.src = alt[0]; return; }
   el.onerror = null;
   el.replaceWith(Object.assign(document.createElement('span'), { className: 'thumb', textContent: el.dataset.name ?? '' }));
 };
@@ -2375,7 +2376,7 @@ async function viewOpportunities() {
   const [items, cat, wishes, logos] = await Promise.all([loadItems(), getSealedCatalog(), loadWishes().catch(() => []), getSetLogos()]);
   // Image d'un produit du catalogue : photo TCGplayer, à défaut logo de son extension
   // Photo TCGplayer avec le logo en secours si elle ne se charge pas
-  const sealedImg = (p) => (p?.img ? { src: p.img, alt: p.setId ? String(logos[p.setId] ?? '').split(' ')[0] : '' } : p?.setId && logos[p.setId] ? { logo: logos[p.setId] } : null);
+  const sealedImg = (p) => (p?.img ? { src: p.img, alt: p.setId ? String(logos[p.setId] ?? '') : '' } : p?.setId && logos[p.setId] ? { logo: logos[p.setId] } : null);
   const owned = items.filter((i) => !isOut(i));
   const ownedSealed = new Set(owned.filter((i) => i.category === 'scelle' && i.cardmarket_id).map((i) => i.cardmarket_id));
   // Cartes à interroger : souhaits, et cartes possédées d'au moins 5 € (les petites cartes ont des prix trop bruités)
@@ -2436,8 +2437,9 @@ async function viewOpportunities() {
   const pct = (d) => `−${Math.round(d * 100)} %`;
   const row = (r) => `<li class="ttile">
       <a class="timg" href="${r.href ?? (r.cm ? cardmarketUrl(r.cm, r.lang) : '#')}"${r.href ? '' : ' target="_blank" rel="noopener"'}>
-        ${r.img?.logo ? `<span class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(imgUrl(r.img.logo))}"></span>`
-          : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(r.name)}" data-alt="${esc(r.img.alt ? imgUrl(r.img.alt) : '')}" src="${esc(imgUrl(r.img.src ?? r.img))}">` : `<span class="thumb">${esc(r.name)}</span>`}
+        ${r.img?.logo ? (() => { const [first, ...rest] = String(r.img.logo).split(' ').filter(Boolean);
+            return `<img class="thumb logoimg" loading="lazy" referrerpolicy="no-referrer" alt="" onerror="tileImgFail(this)" data-name="${esc(r.name)}" data-alt="${esc(rest.map(imgUrl).join(' '))}" src="${esc(imgUrl(first))}">`; })()
+          : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(r.name)}" data-alt="${esc(String(r.img.alt ?? '').split(' ').filter(Boolean).map(imgUrl).join(' '))}" src="${esc(imgUrl(r.img.src ?? r.img))}">` : `<span class="thumb">${esc(r.name)}</span>`}
         <span class="badge opp ${r.o.drop >= OPP.strong ? 'strong' : ''}">${pct(r.o.drop)}</span></a>
       <div class="tname">${r.flag ? `${flag(r.flag)} ` : ''}${esc(r.name)}</div>
       ${r.sub ? `<div class="tsub">${esc(r.sub)}</div>` : ''}
