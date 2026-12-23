@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 92;
+const APP_VERSION = 93;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1155,13 +1155,15 @@ async function viewCatalogue(filter) {
 }
 
 // Lien direct vers la fiche Cardmarket à partir de son numéro (idProduct)
-const cardmarketUrl = (id) => `https://www.cardmarket.com/fr/Pokemon/Products?idProduct=${Number(id)}`;
+// Langue des offres affichées sur Cardmarket (filtre « language » de la fiche)
+const CM_LANG = { EN: 1, FR: 2, DE: 3, ES: 4, IT: 5, JP: 7, JA: 7, KO: 10 };
+const cardmarketUrl = (id, lang) => `https://www.cardmarket.com/fr/Pokemon/Products?idProduct=${Number(id)}${CM_LANG[String(lang ?? '').toUpperCase()] ? `&language=${CM_LANG[String(lang).toUpperCase()]}` : ''}`;
 // Lien Cardmarket : même libellé partout (fiche d'un objet, page d'ajout, cartes manquantes d'un set)
 const CM_SEE = 'Voir sur Cardmarket ›', CM_SEARCH = 'Chercher sur Cardmarket ›';
 const cardmarketSearchUrl = (name) => `https://www.cardmarket.com/fr/Pokemon/Products/Search?searchString=${encodeURIComponent(name)}`;
-const cmLinkLine = (id, name, label = CM_SEE) => (id || name) ? `<p class="small cmline"><a href="${esc(id ? cardmarketUrl(id) : cardmarketSearchUrl(name))}" target="_blank" rel="noopener">${id ? label : CM_SEARCH}</a></p>` : '';
+const cmLinkLine = (id, name, label = CM_SEE, lang = null) => (id || name) ? `<p class="small cmline"><a href="${esc(id ? cardmarketUrl(id, lang) : cardmarketSearchUrl(name))}" target="_blank" rel="noopener">${id ? label : CM_SEARCH}</a></p>` : '';
 const cmLabelOf = (i) => (i.category === 'gradee' ? 'Voir la carte non gradée sur Cardmarket ›' : CM_SEE);
-const cardmarketLink = (id, label = 'Voir la fiche sur Cardmarket') => `<a href="${cardmarketUrl(id)}" target="_blank" rel="noopener">${label}</a>`;
+const cardmarketLink = (id, label = 'Voir la fiche sur Cardmarket', lang = null) => `<a href="${esc(cardmarketUrl(id, lang))}" target="_blank" rel="noopener">${label}</a>`;
 
 // Détail des prix Cardmarket du jour sur la fiche (chargé après l'affichage)
 async function showCardmarketStats(i) {
@@ -1172,13 +1174,13 @@ async function showCardmarketStats(i) {
     const card = await fetchCard(i.tcgdex_id).catch(() => null);
     cmId ??= [card?.pricing?.cardmarket?.idProduct, ...(card?.variants_detailed ?? []).map((x) => x.thirdParty?.cardmarket)].find(Number.isInteger);
     const s = cardPriceStats(card?.pricing?.cardmarket, i.variant);
-    if (!s) { if (cmId && document.body.contains(el)) el.innerHTML = cmLinkLine(cmId, null, cmLabelOf(i)); return; }
+    if (!s) { if (cmId && document.body.contains(el)) el.innerHTML = cmLinkLine(cmId, null, cmLabelOf(i), i.language); return; }
     title = `Prix Cardmarket du jour${i.variant && i.variant !== 'normal' && i.variant !== 'holo' ? ` (${VARIANTS[i.variant] ?? i.variant})` : ''}`;
     rows = [['Moyenne des ventes 1 jour', s.avg1], ['Moyenne des ventes 7 jours', s.avg7], ['Moyenne des ventes 30 jours', s.avg30], ['Tendance', s.trend], ['Plus bas en vente', s.low]];
     note = i.category === 'gradee' ? 'Prix de la carte non gradée, toutes langues confondues.' : 'Toutes langues et tous états confondus. La valeur retenue est la moyenne 30 jours.';
   } else if (i.cardmarket_id) {
     const p = (await getSealedCatalog()).byId.get(i.cardmarket_id);
-    if (!p) { if (document.body.contains(el)) el.innerHTML = cmLinkLine(i.cardmarket_id, null, cmLabelOf(i)); return; }
+    if (!p) { if (document.body.contains(el)) el.innerHTML = cmLinkLine(i.cardmarket_id, null, cmLabelOf(i), i.language); return; }
     title = 'Prix Cardmarket du jour';
     rows = [['Prix moyen de vente', p.price], ['Tendance', p.trend], ['Plus bas en vente', p.low]];
     note = 'Toutes langues confondues. Cardmarket ne publie pas les moyennes 1, 7 et 30 jours du scellé dans son fichier public. La valeur retenue est le prix moyen de vente.';
@@ -1186,7 +1188,7 @@ async function showCardmarketStats(i) {
   if (!rows || !document.body.contains(el)) return;
   el.innerHTML = `<h2>${title}</h2><div class="card"><table class="simple">${rows.map(([l, v]) => `<tr><td>${l}</td><td class="num">${eur(v)}</td></tr>`).join('')}</table>
     <p class="muted small" style="margin:8px 0 0">${note}${i.price_adjust ? ` Ton ajustement (${fmtAdjust(Number(i.price_adjust))}) n'est pas appliqué à ce tableau.` : ''}</p>
-    ${cmLinkLine(cmId, null, cmLabelOf(i))}</div>`;
+    ${cmLinkLine(cmId, null, cmLabelOf(i), i.language)}</div>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1469,7 +1471,7 @@ async function viewSet(key) {
           // Manquante : touche la carte pour l'ajouter, lien Cardmarket pour l'acheter
           // (fiche exacte si TCGdex la connaît, sinon recherche par nom)
           const cmId = details?.[c.id]?.cm;
-          const cmHref = cmId ? cardmarketUrl(cmId) : cardmarketSearchUrl(c.name);
+          const cmHref = cmId ? cardmarketUrl(cmId, sets[0].id.startsWith('en-') ? 'EN' : 'FR') : cardmarketSearchUrl(c.name);
           return `<div class="missing"><a class="add" href="#/ajouter/${encodeURIComponent(c.id + (variant ? '|' + variant : ''))}" title="Ajouter cette carte">${img}${cap}</a>
             <a class="cmlink small" href="${esc(cmHref)}" target="_blank" rel="noopener">${cmId ? CM_SEE : CM_SEARCH}</a></div>`;
         }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Rien d\'acquis pour l\'instant.' : 'Rien ne manque : complet !'}</p>`}`;
@@ -1985,7 +1987,7 @@ async function viewItem(id) {
       ${i.purchase_fees != null ? `<dt>Frais d'achat</dt><dd>${eur(i.purchase_fees)} pour la ligne</dd>` : ''}
       ${cost != null ? `<dt>Coût de revient</dt><dd>${eur(cost)}</dd>` : ''}
       ${i.tcgdex_id ? `<dt>Référence</dt><dd>${esc(i.tcgdex_id)}</dd>` : ''}
-      ${i.cardmarket_id ? `<dt>Fiche Cardmarket${i.category === 'gradee' ? ' (carte non gradée)' : ''}</dt><dd>${cardmarketLink(i.cardmarket_id, String(Number(i.cardmarket_id)))}</dd>` : ''}
+      ${i.cardmarket_id ? `<dt>Fiche Cardmarket${i.category === 'gradee' ? ' (carte non gradée)' : ''}</dt><dd>${cardmarketLink(i.cardmarket_id, String(Number(i.cardmarket_id)), i.language)}</dd>` : ''}
       ${i.tcgplayer_id ? `<dt>Fiche TCGplayer</dt><dd><a href="https://www.tcgplayer.com/product/${Number(i.tcgplayer_id)}" target="_blank" rel="noopener">${Number(i.tcgplayer_id)}</a></dd>` : ''}
       ${i.notes ? `<dt>Notes</dt><dd>${esc(maskText(i.notes))}</dd>` : ''}
     </dl>
@@ -2402,7 +2404,7 @@ async function viewOpportunities() {
 
   const wishRows = wishes.map((w) => {
     const o = w.kind === 'scelle' ? sealedOpportunity(cat.byId.get(w.cardmarket_id)) : w.tcgdex_id ? cardOpp(w.tcgdex_id, w.variant) : null;
-    return o && { o, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? sealedImg(cat.byId.get(w.cardmarket_id)) : null), cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
+    return o && { o, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? sealedImg(cat.byId.get(w.cardmarket_id)) : null), lang: w.language, cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
   }).filter(Boolean);
   const seen = new Set();
   const ownedRows = owned.map((i) => {
@@ -2412,7 +2414,7 @@ async function viewOpportunities() {
     const o = i.category === 'scelle' ? (i.cardmarket_id ? sealedOpportunity(cat.byId.get(i.cardmarket_id)) : null)
       : i.category === 'carte' && i.cardmarket_id ? cmOpp(i)
       : i.category === 'carte' && i.tcgdex_id && cards.has(i.tcgdex_id) ? cardOpp(i.tcgdex_id, i.variant) : null;
-    return o && { o, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? sealedImg(cat.byId.get(i.cardmarket_id)) : null), href: `#/item/${i.id}`,
+    return o && { o, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? sealedImg(cat.byId.get(i.cardmarket_id)) : null), href: `#/item/${i.id}`, lang: i.language,
       cm: i.category === 'scelle' || i.cardmarket_id ? i.cardmarket_id : cmOf(i.tcgdex_id, i.variant) };
   }).filter(Boolean);
   const catRows = cat.products.filter((p) => p.price >= OPP.sealedMin).map((p) => {
@@ -2425,7 +2427,7 @@ async function viewOpportunities() {
     o: { drop: 1 - avg7 / avg30, now: avg7, ref: avg30, nowLabel: 'moyenne 7 jours', refLabel: 'moyenne 30 jours', low },
     kind: 'Carte', img, cm: id,
     name: `${name.replace(/\s*\[[^\]]*\]\s*/g, ' ').trim()}`,
-    flag: LANGS[lang] ?? null,
+    flag: LANGS[lang] ?? null, lang: lang === 'ja' ? 'JP' : null,
     sub: [set ?? 'extension non identifiée', num ? `n° ${num}` : null, (name.match(/\[([^\]]*)\]/) ?? [])[1]].filter(Boolean).join(' · '),
   }));
   const byDrop = (a, b) => b.o.drop - a.o.drop;
@@ -2433,7 +2435,7 @@ async function viewOpportunities() {
 
   const pct = (d) => `−${Math.round(d * 100)} %`;
   const row = (r) => `<li class="ttile">
-      <a class="timg" href="${r.href ?? (r.cm ? cardmarketUrl(r.cm) : '#')}"${r.href ? '' : ' target="_blank" rel="noopener"'}>
+      <a class="timg" href="${r.href ?? (r.cm ? cardmarketUrl(r.cm, r.lang) : '#')}"${r.href ? '' : ' target="_blank" rel="noopener"'}>
         ${r.img?.logo ? `<span class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(imgUrl(r.img.logo))}"></span>`
           : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(r.name)}" data-alt="${esc(r.img.alt ? imgUrl(r.img.alt) : '')}" src="${esc(imgUrl(r.img.src ?? r.img))}">` : `<span class="thumb">${esc(r.name)}</span>`}
         <span class="badge opp ${r.o.drop >= OPP.strong ? 'strong' : ''}">${pct(r.o.drop)}</span></a>
@@ -2441,7 +2443,7 @@ async function viewOpportunities() {
       ${r.sub ? `<div class="tsub">${esc(r.sub)}</div>` : ''}
       <div class="tprice" title="${esc(`${eur(r.o.now)} (${r.o.nowLabel}) au lieu de ${eur(r.o.ref)} (${r.o.refLabel})`)}"><strong>${eur(r.o.now)}</strong> <s>${eur(r.o.ref)}</s></div>
       ${r.o.low ? `<div class="tsub">plus bas en vente ${eur(r.o.low)}</div>` : ''}
-      ${r.cm ? `<div class="small">${cardmarketLink(r.cm, 'Cardmarket ›')}</div>` : ''}
+      ${r.cm ? `<div class="small">${cardmarketLink(r.cm, 'Cardmarket ›', r.lang)}</div>` : ''}
     </li>`;
   // Parties repliées : on les ouvre en touchant leur titre
   // Rubriques : une tuile chacune (nombre de décotes, la plus forte) ; la tuile touchée affiche ses produits dessous
@@ -2584,7 +2586,7 @@ async function viewWishlist() {
     const rows = wishes.map((w, n) => ({ w, price: prices[n], hit: w.target_price != null && prices[n] != null && prices[n] <= Number(w.target_price) }))
       .sort((a, b) => b.hit - a.hit);
     list.innerHTML = `<ul class="tgrid">${rows.map(({ w, price, hit }) => `<li class="ttile wish${hit ? ' hit' : ''}">
-      <a class="timg" href="${w.cardmarket_id ? cardmarketUrl(w.cardmarket_id) : cardmarketSearchUrl(w.name)}" target="_blank" rel="noopener">
+      <a class="timg" href="${w.cardmarket_id ? cardmarketUrl(w.cardmarket_id, w.language) : cardmarketSearchUrl(w.name)}" target="_blank" rel="noopener">
         ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<span class="thumb">${esc(w.name)}</span>`}
         ${hit ? '<span class="badge hitb">au prix cible</span>' : ''}</a>
       <div class="tname">${flag(w.language)} ${esc(w.name)}</div>
