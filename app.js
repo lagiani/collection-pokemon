@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 87;
+const APP_VERSION = 88;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -335,14 +335,41 @@ const routes = {
   assurance: viewInsurance,
 };
 
+// Emplacements gris animés pendant un chargement, à la forme de la page attendue
+const skBox = (h, w = '100%', more = '') => `<div class="sk" style="height:${h};width:${w}${more}"></div>`;
+const skRep = (n, f) => Array.from({ length: n }, f).join('');
+function skeleton(kind) {
+  const inner = {
+    dash: skBox('14px', '50%') + skBox('40px', '62%', ';margin:8px 0 6px') + skBox('12px', '38%')
+      + `<div class="skgrid c3">${skRep(9, () => skBox('62px'))}</div>` + skBox('24px', '55%', ';margin:22px 0 10px') + skBox('230px'),
+    grid: skBox('44px') + `<div class="skrow">${skRep(4, () => skBox('32px', '68px', ';border-radius:999px'))}</div>`
+      + `<div class="skgrid c3">${skRep(9, () => `<div class="skcard">${skBox('auto', '100%', ';aspect-ratio:63/88')}${skBox('10px', '80%')}${skBox('10px', '50%')}</div>`)}</div>`,
+    item: skBox('auto', '62%', ';max-width:260px;aspect-ratio:63/88;margin:4px auto 12px;border-radius:14px') + skBox('22px', '58%', ';margin:0 auto 10px')
+      + `<div class="skrow center">${skRep(3, () => skBox('22px', '72px', ';border-radius:999px'))}</div>`
+      + `<div class="skgrid c2">${skRep(4, () => skBox('70px'))}</div>` + skBox('200px', '100%', ';margin-top:18px'),
+    sets: skBox('24px', '40%', ';margin-bottom:12px') + `<div class="skgrid c2">${skRep(6, () => skBox('150px'))}</div>`,
+    list: skRep(6, () => `<div class="skline">${skBox('66px', '48px', ';border-radius:4px')}<div>${skBox('12px', '70%')}${skBox('10px', '45%', ';margin-top:8px')}</div>${skBox('14px', '54px')}</div>`),
+    chart: skBox('100%', '100%', ';min-height:200px'),
+  }[kind] ?? '';
+  return `<div class="skel" aria-busy="true"><span class="sr">Chargement…</span>${inner}</div>`;
+}
+const SK_ROUTE = { '': 'dash', catalogue: 'grid', item: 'item', sets: 'sets', set: 'grid', opportunites: 'list', souhaits: 'list', acompleter: 'list', vendeurs: 'list' };
+
 async function route(keepScroll = false) {
   if (!user) return viewLogin();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
+  // Page lente à venir : la forme de la page remplace l'ancienne si rien n'a changé après 150 ms
+  const before = app.firstElementChild;
+  const skTimer = keepScroll === true ? null : setTimeout(() => {
+    if (app.firstElementChild === before) app.innerHTML = skeleton(SK_ROUTE[name] ?? 'list');
+  }, 150);
   document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter', 'opportunites'].includes(name) ? '' : name === 'lot' ? 'catalogue' : name === 'assurance' ? 'donnees' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
+    clearTimeout(skTimer);
   } catch (e) {
+    clearTimeout(skTimer);
     console.error(e);
     app.innerHTML = `<div class="notice">Erreur : ${esc(e.message ?? e)}</div>`;
   }
@@ -493,10 +520,10 @@ async function viewDashboard() {
     <div class="card" id="donut"></div>
     <h2>Évolution de la valeur totale</h2>
     <div class="seg" id="ranges">${Object.keys(RANGES).map((r) => `<button aria-pressed="${r === currentRange}">${r}</button>`).join('')}</div>
-    <div class="card"><div class="chart" id="chart"><p class="muted small">Chargement…</p></div></div>
+    <div class="card"><div class="chart" id="chart">${skeleton('chart')}</div></div>
     <h2 id="moves-title">Ce qui bouge</h2>
     <div class="seg" id="moves-range">${Object.keys(MOVE_RANGES).map((r) => `<button aria-pressed="${r === currentMove}">${r}</button>`).join('')}</div>
-    <div id="moves"><p class="muted small">Chargement…</p></div>
+    <div id="moves">${skeleton('list')}</div>
     <details class="card fold"><summary><strong>Top 5 objets</strong><span class="muted small">sur ${items.filter((i) => i.current).length}</span></summary>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}</details>
     <div id="setrank"></div>
@@ -1253,7 +1280,7 @@ async function viewSets() {
     app.innerHTML = '<p class="muted">Aucune carte reliée à une fiche TCGdex pour l\'instant.</p>';
     return;
   }
-  app.innerHTML = `<h2>Mes sets</h2><div id="sets"><p class="muted small">Chargement des ${owned.size} sets…</p></div>`;
+  app.innerHTML = `<h2>Mes sets</h2><div id="sets">${skeleton('sets')}</div>`;
   const [res, logos] = await Promise.all([Promise.allSettled([...owned.keys()].map((id) => getSet(id))), getSetLogos()]);
   const sets = res.filter((r) => r.status === 'fulfilled').map((r) => r.value);
   const failed = res.length - sets.length;
@@ -1321,7 +1348,7 @@ async function viewSet(key) {
   const items = (await loadItems()).filter((i) => !isOut(i));
   const owned = ownedBySet(items);
   const itemImg = new Map(items.map((i) => [i.id, i.image_url ? imgUrl(i.image_url) : null]));
-  app.innerHTML = '<p class="muted">Chargement…</p>';
+  app.innerHTML = skeleton('grid');
   const [sets, logos] = await Promise.all([Promise.all(key.split('+').map((id) => getSet(id))), getSetLogos()]);
   const st = setStats(sets, owned);
   const name = sets.length > 1 ? `${sets[0].name} : set complet` : sets[0].name;
@@ -2490,7 +2517,7 @@ async function showWishSummary() {
 }
 
 async function viewWishlist() {
-  app.innerHTML = `<h2>Liste de souhaits</h2><div id="wishes"><p class="muted small">Chargement…</p></div>
+  app.innerHTML = `<h2>Liste de souhaits</h2><div id="wishes">${skeleton('list')}</div>
     <h2>Ajouter un souhait</h2>
     <div class="seg" id="wcat"><button data-k="carte" aria-pressed="true">Carte</button><button data-k="scelle" aria-pressed="false">Scellé</button></div>
     <div id="wadd"></div>`;
