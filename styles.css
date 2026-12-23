@@ -417,3 +417,11 @@ details.howto p { margin: 0; }
 #movetiles .val { font-size: 1rem; }
 details.astile > summary { display: none; }
 details.astile:not([open]) { display: none; }
+/* Recherche : ajouter / souhait */
+.results .rtile { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; }
+.results .rtile > a { border: 0; padding: 0; background: none; color: inherit; text-decoration: none; flex: 1; }
+.results .rtile .wishbtn { display: block; padding: 4px 0 0; margin-top: 4px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: .72rem; text-align: center; }
+.wishbtn.on { color: var(--up); }
+.sacts { display: flex; justify-content: space-between; gap: 10px; padding: 2px 4px 10px; font-size: .85rem; }
+.sacts a { text-decoration: none; }
+.sacts .wishbtn { color: var(--ink-2); padding: 0; }

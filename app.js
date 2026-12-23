@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 108;
+const APP_VERSION = 109;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -398,8 +398,45 @@ async function viewSearch() {
     <div id="gres"><p class="muted small">Cherche à la fois dans ta collection, tes souhaits, toutes les cartes et le scellé Cardmarket.</p></div>`;
   const input = document.getElementById('gq'), out = document.getElementById('gres');
   input.focus();
-  const [items, wishes] = await Promise.all([loadItems(), loadWishes().catch(() => [])]);
+  let [items, wishes] = await Promise.all([loadItems(), loadWishes().catch(() => [])]);
   const has = (hay, words) => words.every((w) => hay.includes(w));
+  const wishedCard = (id) => wishes.find((w) => w.kind !== 'scelle' && w.tcgdex_id === id);
+  const wishedCm = (id) => wishes.find((w) => w.kind === 'scelle' && Number(w.cardmarket_id) === id);
+  const wishBtn = (w, attr) => `<button type="button" class="link wishbtn${w ? ' on' : ''}" ${attr}>${w ? '♥ Dans mes souhaits' : '♡ Souhait'}</button>`;
+  // Ajout ou retrait d'un souhait depuis les résultats (cartes : fiche TCGdex pour l'extension et le numéro)
+  out.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-wcard], [data-wcm]');
+    if (!b) return;
+    e.preventDefault();
+    b.disabled = true;
+    const isCard = 'wcard' in b.dataset;
+    const cur = isCard ? wishedCard(b.dataset.wcard) : wishedCm(Number(b.dataset.wcm));
+    if (cur) {
+      const { error } = await sb.from('wishlist').delete().eq('id', cur.id);
+      if (error) { b.disabled = false; return toast('Erreur : ' + error.message); }
+      wishes = wishes.filter((w) => w !== cur);
+      toast('Retiré de tes souhaits');
+    } else {
+      let row;
+      if (isCard) {
+        const c = await fetchCard(b.dataset.wcard).catch(() => null);
+        if (!c) { b.disabled = false; return toast('TCGdex ne répond pas : réessaie plus tard.'); }
+        const tp = (c.variants_detailed ?? []).map((v) => v.thirdParty?.tcgplayer).find(Boolean);
+        row = { kind: 'carte', name: c.name, tcgdex_id: c.id, variant: null, set_name: setLabel(c.set?.name) ?? null,
+          card_number: `${c.localId}${c.set?.cardCount?.official ? '/' + c.set.cardCount.official : ''}`,
+          image_url: c.image ?? (tp ? tcgplayerImage(tp) : null), language: 'FR', target_price: null, notes: null };
+      } else {
+        const p = (await getSealedCatalog()).byId.get(Number(b.dataset.wcm));
+        row = { kind: 'scelle', name: p.fr, cardmarket_id: p.id, set_name: p.set || null, language: 'FR', target_price: null, notes: null };
+      }
+      const { data, error } = await sb.from('wishlist').insert(row).select('*').single();
+      if (error) { b.disabled = false; return toast('Erreur : ' + error.message); }
+      wishes.unshift(data);
+      toast('Ajouté à tes souhaits');
+    }
+    const w = isCard ? wishedCard(b.dataset.wcard) : wishedCm(Number(b.dataset.wcm));
+    b.outerHTML = wishBtn(w, isCard ? `data-wcard="${esc(b.dataset.wcard)}"` : `data-wcm="${b.dataset.wcm}"`);
+  });
   let seq = 0, timer = null;
   const run = async () => {
     const q = input.value.trim(), me = ++seq;
@@ -428,17 +465,19 @@ async function viewSearch() {
     const sealed = sealedRaw.filter((p) => !/\b(korean|thai|indonesian)\b/i.test(p.en)).sort((a, b) => (!!b.set - !!a.set) || (b.price ?? 0) - (a.price ?? 0));
     if (me !== seq || !out.isConnected) return;
     const cardHtml = cards == null ? '<p class="muted small">TCGdex ne répond pas : réessaie plus tard.</p>' : cards.length ? `<div class="results">${cards.slice(0, 24).map((c) => `
-      <a href="#/ajouter/${encodeURIComponent(c.id)}" title="Ajouter cette carte">
+      <div class="rtile"><a href="#/ajouter/${encodeURIComponent(c.id)}" title="Ajouter cette carte">
         ${c.image ? `<img loading="lazy" alt="" src="${esc(imgUrl(c.image))}" onerror="thumbFail(this)" data-card="${esc(c.id)}" data-name="${esc(c.name)}">` : `<span class="noimg" data-card="${esc(c.id)}" data-name="${esc(c.name)}">${esc(c.name)}</span>`}
-        <div class="cap">${esc(c.name)}<br><span class="muted">${esc(c.localId)} · ${esc(setIdOf(c.id))}</span>${ownedIds.has(c.id) ? '<br><strong class="up">✓ possédée</strong>' : ''}</div></a>`).join('')}</div>
+        <div class="cap">${esc(c.name)}<br><span class="muted">${esc(c.localId)} · ${esc(setIdOf(c.id))}</span>${ownedIds.has(c.id) ? '<br><strong class="up">✓ possédée</strong>' : ''}</div></a>
+        ${wishBtn(wishedCard(c.id), `data-wcard="${esc(c.id)}"`)}</div>`).join('')}</div>
       ${cards.length > 24 ? '<p class="muted small">Les 24 premières : ajoute un numéro (ex. « Pikachu 173 ») pour affiner.</p>' : ''}
-      <p class="muted small">Touche une carte pour l'ajouter à ta collection.</p>` : '<p class="muted small">Aucune carte trouvée.</p>';
+      <p class="muted small">Touche une carte pour l'ajouter à ta collection, ou « ♡ Souhait » pour la mettre dans tes souhaits.</p>` : '<p class="muted small">Aucune carte trouvée.</p>';
     const sealedHtml = sealed.length ? `<ul class="list">${sealed.slice(0, 15).map((p) => `<li><a href="${esc(cardmarketUrl(p.id))}" target="_blank" rel="noopener">
         ${p.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(sealedType(p))}" data-alt="${esc(logoOf(p).join(' '))}" src="${esc(imgUrl(p.img))}">`
           : logoOf(p).length ? `<span class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(sealedType(p))}" data-alt="${esc(logoOf(p).slice(1).join(' '))}" src="${esc(logoOf(p)[0])}"></span>`
           : `<span class="thumb">${esc(sealedType(p))}</span>`}
         <span><span class="name">${esc(p.fr)}</span><br><span class="sub">${esc([sealedType(p), p.set, ownedCm.has(p.id) ? '✓ tu en possèdes' : null].filter(Boolean).join(' · '))}</span></span>
-        <span class="price">${p.price != null ? eur(p.price) : '—'}<br><span class="sub">Cardmarket ›</span></span></a></li>`).join('')}</ul>` : '<p class="muted small">Aucun produit scellé trouvé.</p>';
+        <span class="price">${p.price != null ? eur(p.price) : '—'}<br><span class="sub">Cardmarket ›</span></span></a>
+        <div class="sacts"><a href="#/ajouter/scelle:${p.id}">+ Ajouter à ma collection</a>${wishBtn(wishedCm(p.id), `data-wcm="${p.id}"`)}</div></li>`).join('')}</ul>` : '<p class="muted small">Aucun produit scellé trouvé.</p>';
     out.innerHTML = head() + section('Toutes les cartes', cards?.length ?? '', cardHtml) + section('Scellé Cardmarket', sealed.length, sealedHtml);
     hydrateThumbs();
   };
@@ -1823,6 +1862,12 @@ async function viewAdd(arg) {
     show(e.target.dataset.cat);
   });
   if (!arg) return show('carte');
+  // Depuis la recherche : produit scellé du catalogue déjà associé
+  if (arg.startsWith('scelle:')) {
+    document.querySelectorAll('#addcat button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.cat === 'scelle'));
+    const p = (await getSealedCatalog().catch(() => null))?.byId.get(Number(arg.slice(7)));
+    return showItemForm(body, p ? { category: 'scelle', cardmarket_id: p.id, name: p.fr, product_type: sealedType(p), set_name: p.set || null } : { category: 'scelle' });
+  }
   if (arg.startsWith('tire:')) {
     const from = arg.slice(5);
     body.insertAdjacentHTML('beforebegin', '<p class="small muted" id="tirenote">Carte tirée du produit ouvert : cherche-la ci-dessous.</p>');
