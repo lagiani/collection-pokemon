@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 97;
+const APP_VERSION = 98;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1468,6 +1468,15 @@ async function viewSet(key) {
     single: (p) => `Toutes tes cartes de ce set ont la même date (${frDate(p.d)}) : ${p.n}/${st.total} cartes, ${fmtPct(p.v)}. La courbe apparaîtra avec tes prochains ajouts.`,
   });
 
+  // Souhaits déjà enregistrés pour les cartes de ce set (clé : carte|variante)
+  const wishKey = (id, v) => `${id}|${v ?? ''}`;
+  const wished = new Map();
+  for (const w of await loadWishes().catch(() => [])) if (w.tcgdex_id) wished.set(wishKey(w.tcgdex_id, w.variant), w.id);
+  const wishLang = sets[0].id.startsWith('en-') ? 'EN' : 'FR';
+  const wishRow = (s, c, variant) => ({ kind: 'carte', name: c.name, tcgdex_id: c.id, variant: variant ?? null, set_name: s.name,
+    card_number: `${c.localId}${s.cardCount?.official ? '/' + s.cardCount.official : ''}`, image_url: c.image ?? null, language: wishLang, target_price: null, notes: null });
+  const missingSlots = () => sets.flatMap((s) => slotsOf(s.cards ?? []).filter((x) => !x.have).map((x) => ({ ...x, s })));
+
   const unit = () => (mode === 'cards' ? 'carte' : 'emplacement');
   const draw = () => {
     if (!document.getElementById('summary')) return;
@@ -1485,7 +1494,11 @@ async function viewSet(key) {
     document.getElementById('tabs').innerHTML = `
       <button data-t="miss" aria-pressed="${tab === 'miss'}">Manquant${miss > 1 ? 's' : ''} (${miss})</button>
       <button data-t="have" aria-pressed="${tab === 'have'}">Acquis (${all.have})</button>`;
-    document.getElementById('grid').innerHTML = sets.map((s) => {
+    const missAll = tab === 'miss' ? missingSlots() : [];
+    const toWish = missAll.filter((x) => !wished.has(wishKey(x.c.id, x.variant)));
+    document.getElementById('grid').innerHTML = (missAll.length ? `<div class="wishbar">
+        ${toWish.length ? `<button class="secondary small" type="button" id="wishall">♡ Ajouter ${toWish.length > 1 ? `les ${toWish.length} manquantes` : 'la manquante'} à mes souhaits</button>` : '<span class="small up">♥ Toutes les manquantes sont dans tes souhaits</span>'}
+        ${missAll.length - toWish.length && toWish.length ? `<span class="muted small">${missAll.length - toWish.length} déjà dans tes souhaits</span>` : ''}</div>` : '') + sets.map((s) => {
       let slots = slotsOf(s.cards ?? []).filter((x) => x.have === (tab === 'have'));
       // Manquantes : de la moins chère à la plus chère (sans prix à la fin)
       if (tab === 'miss' && details) slots = slots.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
@@ -1507,8 +1520,10 @@ async function viewSet(key) {
           // (fiche exacte si TCGdex la connaît, sinon recherche par nom)
           const cmId = details?.[c.id]?.cm;
           const cmHref = cmId ? cardmarketUrl(cmId, sets[0].id.startsWith('en-') ? 'EN' : 'FR') : cardmarketSearchUrl(c.name);
+          const isWished = wished.has(wishKey(c.id, variant));
           return `<div class="missing"><a class="add" href="#/ajouter/${encodeURIComponent(c.id + (variant ? '|' + variant : ''))}" title="Ajouter cette carte">${img}${cap}</a>
-            <a class="cmlink small" href="${esc(cmHref)}" target="_blank" rel="noopener">${cmId ? CM_SEE : CM_SEARCH}</a></div>`;
+            <a class="cmlink small" href="${esc(cmHref)}" target="_blank" rel="noopener">${cmId ? CM_SEE : CM_SEARCH}</a>
+            <button class="link small wishbtn${isWished ? ' on' : ''}" type="button" data-wish="${esc(wishKey(c.id, variant))}" data-set="${esc(s.id)}">${isWished ? '♥ Dans mes souhaits' : '♡ Souhait'}</button></div>`;
         }).join('')}</div>` : `<p class="muted small">${tab === 'have' ? 'Rien d\'acquis pour l\'instant.' : 'Rien ne manque : complet !'}</p>`}`;
     }).join('');
   };
@@ -1516,6 +1531,36 @@ async function viewSet(key) {
     if (e.target.tagName !== 'BUTTON') return;
     tab = e.target.dataset.t;
     draw();
+  });
+  // Souhaits : une carte (bouton ♡ / ♥) ou toutes les manquantes d'un coup
+  document.getElementById('grid').addEventListener('click', async (e) => {
+    const one = e.target.closest('[data-wish]'), all = e.target.closest('#wishall');
+    if (one) {
+      const key = one.dataset.wish, [id, v] = key.split('|');
+      one.disabled = true;
+      if (wished.has(key)) {
+        const { error } = await sb.from('wishlist').delete().eq('id', wished.get(key));
+        if (error) { one.disabled = false; return toast('Erreur : ' + error.message); }
+        wished.delete(key);
+        toast('Retirée de tes souhaits');
+      } else {
+        const s = sets.find((x) => x.id === one.dataset.set), c = s.cards.find((x) => x.id === id);
+        const { data, error } = await sb.from('wishlist').insert(wishRow(s, c, v || null)).select('id').single();
+        if (error) { one.disabled = false; return toast('Erreur : ' + (WISH_TABLE_MISSING.test(error.message) ? 'liste de souhaits indisponible' : error.message)); }
+        wished.set(key, data.id);
+        toast('Ajoutée à tes souhaits');
+      }
+      draw();
+    } else if (all) {
+      const rows = missingSlots().filter((x) => !wished.has(wishKey(x.c.id, x.variant))).map((x) => wishRow(x.s, x.c, x.variant));
+      if (!rows.length || !confirm(`Ajouter ${rows.length} carte${rows.length > 1 ? 's' : ''} à ta liste de souhaits ?\n\nSans prix cible : tu pourras en fixer un pour chacune dans Souhaits. Elles seront surveillées dans Opportunités.`)) return;
+      all.disabled = true;
+      const { data, error } = await sb.from('wishlist').insert(rows).select('id,tcgdex_id,variant');
+      if (error) { all.disabled = false; return toast('Erreur : ' + (WISH_TABLE_MISSING.test(error.message) ? 'liste de souhaits indisponible' : error.message)); }
+      for (const w of data ?? []) wished.set(wishKey(w.tcgdex_id, w.variant), w.id);
+      toast(`${rows.length} carte${rows.length > 1 ? 's ajoutées' : ' ajoutée'} à tes souhaits`);
+      draw();
+    }
   });
   document.getElementById('mode').addEventListener('click', (e) => {
     if (e.target.tagName !== 'BUTTON' || e.target.disabled) return;

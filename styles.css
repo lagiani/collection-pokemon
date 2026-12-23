@@ -387,3 +387,7 @@ details.fold { margin-bottom: 8px; }
 @keyframes holosweep { from { background-position: 0% 30%; } to { background-position: 100% 70%; } }
 @keyframes hologlare { from { background-position: 0 0; transform: translateX(-30%); } to { transform: translateX(30%); } }
 @media (prefers-reduced-motion: reduce) { .holo { transform: none; } .holo.auto .shine, .holo.auto .glare { animation: none; } }
+/* Set : souhaits */
+.wishbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 10px; }
+.results .missing .wishbtn { display: block; padding: 2px 0 0; color: var(--ink-2); }
+.results .missing .wishbtn.on { color: var(--up); }
