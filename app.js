@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 107;
+const APP_VERSION = 108;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -635,9 +635,11 @@ async function viewDashboard() {
     <h2 id="moves-title">Ce qui bouge</h2>
     <div class="seg" id="moves-range">${Object.keys(MOVE_RANGES).map((r) => `<button aria-pressed="${r === currentMove}">${r}</button>`).join('')}</div>
     <div id="moves">${skeleton('list')}</div>
-    <details class="card fold"><summary><strong>Top 5 objets</strong><span class="muted small">sur ${items.filter((i) => i.current).length}</span></summary>
-    ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}</details>
+    <div id="topobj"><details class="card fold"><summary><strong>Top 5 objets</strong><span class="muted small">sur ${items.filter((i) => i.current).length}</span></summary>
+    ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}</details></div>
     <div id="setrank"></div>
+    <div class="tiles opptiles" id="movetiles"></div>
+    <div id="movebody"></div>
     <details class="howto small muted"><summary>ⓘ D'où viennent les valeurs ?</summary><p>Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p></details>
     <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p>`;
   hydrateThumbs();
@@ -681,6 +683,14 @@ async function viewDashboard() {
     const first = pts.findIndex((p) => p.v > 0);
     lineChart(el, first < 0 ? [] : pts.slice(first), { label: 'Valeur totale' });
   };
+  refreshMoveTiles('topobj');
+  document.getElementById('movetiles').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-key]');
+    if (!t) return;
+    const open = t.getAttribute('aria-pressed') !== 'true';
+    document.querySelectorAll('#movebody details').forEach((d) => { d.open = open && d.dataset.key === t.dataset.key; });
+    syncMoveTiles();
+  });
   showMoves(items);
   // Tuile « Marché 30 j » : ouvre le détail des hausses et baisses sur 30 jours
   document.getElementById('trendtile').addEventListener('click', async (e) => {
@@ -688,7 +698,8 @@ async function viewDashboard() {
     currentMove = '30 jours';
     document.querySelectorAll('#moves-range button').forEach((b) => b.setAttribute('aria-pressed', b.textContent === currentMove));
     await showMoves(items);
-    document.querySelectorAll('#moves details.fold').forEach((d) => { d.open = true; });
+    document.querySelectorAll('#movebody details').forEach((d) => { d.open = ['Hausses', 'Baisses'].includes(d.dataset.key); });
+    syncMoveTiles();
     document.getElementById('moves-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   document.getElementById('moves-range').addEventListener('click', (e) => {
@@ -723,10 +734,11 @@ async function showMoves(items) {
   let hist;
   try { hist = await loadHistory(); } catch (e) {
     el.innerHTML = `<p class="muted small">${isNetErr(e) ? 'Variations indisponibles hors ligne : elles s\'afficheront au retour du réseau.' : esc(e.message ?? e)}</p>`;
+    refreshMoveTiles('moves');
     return;
   }
   const { ref, moves } = computeMoves(items, hist, MOVE_RANGES[currentMove]);
-  if (!moves) { el.innerHTML = `<p class="muted small">Pas encore d'historique comparable : la méthode de prix a changé le ${frDate(PRICE_BASIS_DATE)}. Les variations apparaîtront dès demain.</p>`; return; }
+  if (!moves) { el.innerHTML = `<p class="muted small">Pas encore d'historique comparable : la méthode de prix a changé le ${frDate(PRICE_BASIS_DATE)}. Les variations apparaîtront dès demain.</p>`; refreshMoveTiles('moves'); return; }
   const row = moveRow;
   const up = moves.filter((m) => m.delta > 0).sort((a, b) => b.delta - a.delta).slice(0, 5);
   const down = moves.filter((m) => m.delta < 0).sort((a, b) => a.delta - b.delta).slice(0, 5);
@@ -736,6 +748,33 @@ async function showMoves(items) {
     ${up.length ? `<details class="card fold"><summary><strong>Hausses</strong><span class="small up">${up.length} élément${up.length > 1 ? 's' : ''}</span></summary><ul class="list moves">${up.map(row).join('')}</ul></details>` : ''}
     ${down.length ? `<details class="card fold"><summary><strong>Baisses</strong><span class="small down">${down.length} élément${down.length > 1 ? 's' : ''}</span></summary><ul class="list moves">${down.map(row).join('')}</ul></details>` : ''}`
     : `<p class="muted small">Aucune variation depuis le ${frDate(ref)}.</p>`;
+  refreshMoveTiles('moves');
+}
+
+// « Ce qui bouge » en tuiles : Hausses, Baisses, Top 5 objets, Top 10 extensions.
+// Les volets sont déplacés sous les tuiles ; une tuile ouvre son volet (un seul à la fois).
+const MOVE_ORDER = ['Hausses', 'Baisses', 'Top 5 objets', 'Top 10 extensions'];
+function refreshMoveTiles(src) {
+  const from = document.getElementById(src), body = document.getElementById('movebody');
+  if (!from || !body) return;
+  body.querySelectorAll(`details[data-src="${src}"]`).forEach((d) => d.remove());
+  for (const d of from.querySelectorAll('details.fold')) {
+    d.dataset.src = src;
+    d.dataset.key = d.querySelector('summary strong')?.textContent ?? '';
+    d.classList.add('astile');
+    body.append(d);
+  }
+  [...body.children].sort((a, b) => MOVE_ORDER.indexOf(a.dataset.key) - MOVE_ORDER.indexOf(b.dataset.key)).forEach((d) => body.append(d));
+  syncMoveTiles();
+}
+function syncMoveTiles() {
+  const tiles = document.getElementById('movetiles');
+  if (!tiles) return;
+  tiles.innerHTML = [...document.querySelectorAll('#movebody details')].map((d) => {
+    const sub = d.querySelector('summary span');
+    return `<button class="tile" type="button" data-key="${esc(d.dataset.key)}" aria-pressed="${d.open}">
+      <div class="label">${esc(d.dataset.key)}</div><div class="val ${sub?.classList.contains('up') ? 'up' : sub?.classList.contains('down') ? 'down' : ''}">${esc(sub?.textContent ?? '')}</div></button>`;
+  }).join('');
 }
 
 // Top extensions : valeur détenue par extension. Scellé sans extension saisie : celle du catalogue Cardmarket.
@@ -769,6 +808,7 @@ async function showSetRank(items) {
     if (!a) return;
     Object.assign(catState, { cat: '', sub: '', q: '', set: a.dataset.set, sort: 'valeur' });
   });
+  refreshMoveTiles('setrank');
 }
 
 // Tuile « Marché 30 j » : variation de valeur due aux prix seuls (mêmes règles que « Ce qui bouge »)
