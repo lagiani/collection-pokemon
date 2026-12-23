@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 94;
+const APP_VERSION = 95;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1429,7 +1429,7 @@ async function viewSet(key) {
     <div id="grid"></div>`;
 
   lineChart(document.getElementById('chart'), points, {
-    label: `Progression de ${name}`, domain: [0, 100], step: true, fmt: (v) => `${Math.round(v)} %`,
+    label: `Progression de ${name}`, domain: [0, 100], step: true, trend: false, fmt: (v) => `${Math.round(v)} %`,
     tip: (p) => `${frDate(p.d)} · ${p.n}/${st.total} · ${fmtPct(p.v)}`,
     single: (p) => `Toutes tes cartes de ce set ont la même date (${frDate(p.d)}) : ${p.n}/${st.total} cartes, ${fmtPct(p.v)}. La courbe apparaîtra avec tes prochains ajouts.`,
   });

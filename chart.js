@@ -20,7 +20,9 @@ function niceTicks(min, max, count = 4) {
 // points : [{ d: 'AAAA-MM-JJ', v: nombre }] triés par date
 // Options : fmt (valeurs), tip (texte de l'info-bulle), single (message s'il n'y a qu'une date),
 // domain (axe vertical fixe, ex. [0, 100]), step (courbe en marches : la valeur change à la date du point).
-export function lineChart(container, points, { label = 'Valeur', fmt = fmtEur, tip = null, single = null, domain = null, step = false } = {}) {
+// trend : ligne verte si la valeur monte sur la période, rouge si elle baisse (sinon bleue)
+let chartSeq = 0;
+export function lineChart(container, points, { label = 'Valeur', fmt = fmtEur, tip = null, single = null, domain = null, step = false, trend = true } = {}) {
   container.innerHTML = '';
   if (!points.length) {
     container.innerHTML = '<p class="muted small">Pas encore d\'historique : il se construit au fil des relevés.</p>';
@@ -44,11 +46,20 @@ export function lineChart(container, points, { label = 'Valeur', fmt = fmtEur, t
   const mid = new Date((t0 + t1) / 2).toISOString().slice(0, 10);
   const xTicks = span >= 4 * 864e5 ? [points[0].d, mid, points[points.length - 1].d] : [points[0].d, null, points[points.length - 1].d];
 
+  const last = points[points.length - 1], first = points[0];
+  const dir = !trend ? '' : last.v > first.v ? 'rise' : last.v < first.v ? 'fall' : '';
+  const gid = `cg${++chartSeq}`;
+  const lx = x(last.d), ly = y(last.v);
   container.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${label} : de ${fmt(points[0].v)} à ${fmt(points[points.length - 1].v)}">
+    <svg viewBox="0 0 ${W} ${H}" class="${dir}" role="img" aria-label="${label} : de ${fmt(first.v)} à ${fmt(last.v)}">
+      <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="currentColor" stop-opacity=".32"/><stop offset="1" stop-color="currentColor" stop-opacity="0"/>
+      </linearGradient></defs>
       <g class="grid">${ticks.map((t) => `<line x1="${M.l}" x2="${W - M.r}" y1="${y(t)}" y2="${y(t)}"/>`).join('')}</g>
-      <path class="area" d="${area}"/>
+      <path class="area" fill="url(#${gid})" d="${area}"/>
       <path class="series" d="${path}"/>
+      <circle class="halo" cx="${lx}" cy="${ly}" r="10"/>
+      <circle class="now" cx="${lx}" cy="${ly}" r="5"/>
       <line class="cross" y1="${M.t}" y2="${H - M.b}" visibility="hidden"/>
       <circle class="dot" r="5" visibility="hidden"/>
       <rect x="${M.l}" y="0" width="${W - M.l - M.r}" height="${H}" fill="transparent" class="hit"/>
@@ -56,6 +67,7 @@ export function lineChart(container, points, { label = 'Valeur', fmt = fmtEur, t
     <div class="axis" aria-hidden="true">
       ${ticks.map((t) => `<span class="ay" style="right:${(100 * (W - M.l + 6) / W).toFixed(2)}%;top:${(100 * y(t) / H).toFixed(2)}%">${fmt(t)}</span>`).join('')}
       ${xTicks.map((d, i) => d ? `<span class="ax ax${i}" style="left:${(100 * x(d) / W).toFixed(2)}%;top:${(100 * (H - M.b + 6) / H).toFixed(2)}%">${fmtDate(d)}</span>` : '').join('')}
+      <span class="nowlbl ${dir}" style="right:${(100 * (W - lx) / W).toFixed(2)}%;top:${(100 * ly / H).toFixed(2)}%">${fmt(last.v)}</span>
     </div>
     <div class="tip" hidden></div>`;
 
