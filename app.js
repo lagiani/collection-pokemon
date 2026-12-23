@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 99;
+const APP_VERSION = 100;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1477,6 +1477,41 @@ async function viewSet(key) {
     card_number: `${c.localId}${s.cardCount?.official ? '/' + s.cardCount.official : ''}`, image_url: c.image ?? details?.[c.id]?.img ?? null, language: wishLang, target_price: null, notes: null });
   const missingSlots = () => sets.flatMap((s) => slotsOf(s.cards ?? []).filter((x) => !x.have).map((x) => ({ ...x, s })));
 
+  // Cartes sans aucune image (kits du dresseur, McDonald's…) : image de la même carte dans une autre édition de la même époque
+  const altImg = new Map();
+  const fillAltImages = async () => {
+    const todo = sets.flatMap((s) => (s.cards ?? []).filter((c) => !c.image).map((c) => ({ s, c })));
+    if (!todo.length) return;
+    const byName = new Map();
+    for (const t of todo) { if (!byName.has(t.c.name)) byName.set(t.c.name, []); byName.get(t.c.name).push(t); }
+    let found = 0;
+    const names = [...byName.keys()].slice(0, 40);
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (names.length) {
+        const name = names.shift(), group = byName.get(name);
+        const era = (group[0].s.id.match(/^(?:tk-|\d{4})?([a-z]+)/i)?.[1] ?? '').toLowerCase();
+        const key = `altimg:${era}:${name}`;
+        let url = null;
+        try { url = localStorage.getItem(key); } catch { /* stockage indisponible */ }
+        if (url == null) {
+          // Apostrophe droite ou typographique selon les fiches (« Raichu d'Alola » / « Raichu d’Alola ») : les deux sont cherchées
+          const variants = [...new Set([name, name.replace(/'/g, '’'), name.replace(/’/g, "'")])];
+          const lists = await Promise.all(variants.map((n) => fetch(`${TCGDEX}/cards?name=eq:${encodeURIComponent(n)}`).then((r) => (r.ok ? r.json() : [])).catch(() => null)));
+          if (lists.every((l) => !l)) continue;
+          const list = lists.flatMap((l) => l ?? []);
+          // Même époque d'abord (sm1 avant sm2…), jamais Pocket (cartes numériques A1, B1…)
+          const cands = list.filter((x) => x.image && !/^[AB]\d|^P-A/.test(x.id));
+          const nat = (a, b) => a.id.localeCompare(b.id, 'en', { numeric: true });
+          const best = cands.filter((x) => era && x.id.toLowerCase().startsWith(era)).sort(nat)[0] ?? cands.sort(nat)[0];
+          url = best?.image ?? '';
+          try { localStorage.setItem(key, url); } catch { /* stockage plein */ }
+        }
+        if (url) { group.forEach((t) => altImg.set(t.c.id, url)); found++; }
+      }
+    }));
+    if (found) draw();
+  };
+
   const unit = () => (mode === 'cards' ? 'carte' : 'emplacement');
   const draw = () => {
     if (!document.getElementById('summary')) return;
@@ -1512,6 +1547,7 @@ async function viewSet(key) {
             st.mine.has(c.id) ? itemImg.get(st.mine.get(c.id).itemId) : null,
             details?.[c.id]?.img,
             serie ? `https://assets.tcgdex.net/en/${serie}/${s.id}/${c.localId}/low.webp` : null,
+            altImg.get(c.id) ? imgUrl(altImg.get(c.id)) : null,
           ].filter(Boolean))];
           const img = urls.length ? `<img loading="lazy" alt="" referrerpolicy="no-referrer" onerror="imgNext(this)" data-alt="${esc(urls.slice(1).join(' '))}" src="${esc(urls[0])}">` : '<div class="noimg">Pas d\'image</div>';
           const cap = `<div class="cap">${esc(c.localId)} · ${esc(c.name)}${variant ? ` <span class="muted">(${VARIANT_SHORT[variant]})</span>` : ''}${details ? `<br><strong>${price != null ? eur(price) : 'sans prix'}</strong>` : ''}</div>`;
@@ -1595,6 +1631,7 @@ async function viewSet(key) {
   document.getElementById('loadinfo').textContent = `Prix : moyenne des ventes Cardmarket sur 30 jours, toutes langues confondues.${missingDetails ? ` ${missingDetails} carte${missingDetails > 1 ? 's' : ''} non chargée${missingDetails > 1 ? 's' : ''} (TCGdex ne répond pas) : recharge la page plus tard.` : ''} Le master set compte chaque variante que TCGdex indique (normale, holo, reverse).`;
   document.querySelector('#mode [data-m=master]').disabled = false;
   draw();
+  fillAltImages();
 }
 
 // Doublons : cartes (non gradées, non vendues) détenues en plus d'un exemplaire, même carte, variante et langue
