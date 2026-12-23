@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 100;
+const APP_VERSION = 101;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -71,10 +71,41 @@ window.tileImgFail = (el) => {
 window.thumbFail = async (el) => {
   el.onerror = null;
   const path = el.dataset.photo;
-  const url = path ? await photoUrl(path) : null;
-  if (url && el.isConnected) { el.src = url; return; }
-  el.replaceWith(Object.assign(document.createElement('span'), { className: 'thumb' }));
+  const url = (path ? await photoUrl(path) : null) ?? (el.dataset.card ? await altImage(el.dataset.card) : null);
+  if (url && el.isConnected) { el.onerror = () => el.replaceWith(Object.assign(document.createElement('span'), { className: 'thumb', textContent: el.dataset.name ?? '' })); el.src = imgUrl(url); return; }
+  el.replaceWith(Object.assign(document.createElement('span'), { className: 'thumb', textContent: el.dataset.name ?? '' }));
 };
+
+// Image de secours commune à toute l'appli (sets, souhaits, catalogue, fiches, opportunités) :
+// carte sans image chez TCGdex ni TCGplayer (kits du dresseur, McDonald's…) → même carte dans une autre édition de la même époque.
+// Résultat gardé sur le téléphone (clé partagée avec la page d'un set).
+const cardAttr = (x) => (x?.tcgdex_id && x.category !== 'scelle' && x.kind !== 'scelle' ? ` data-card="${esc(x.tcgdex_id)}" data-name="${esc(x.name ?? '')}"` : '');
+const altEra = (setId) => (String(setId).match(/^(?:tk-|\d{4})?([a-z]+)/i)?.[1] ?? '').toLowerCase();
+const altPending = new Map();
+async function altImageByName(name, setId) {
+  const key = `altimg:${altEra(setId)}:${name}`;
+  try { const c = localStorage.getItem(key); if (c != null) return c || null; } catch { /* stockage indisponible */ }
+  if (!altPending.has(key)) altPending.set(key, (async () => {
+    // Apostrophe droite ou typographique selon les fiches : les deux sont cherchées
+    const names = [...new Set([name, name.replace(/'/g, '’'), name.replace(/’/g, "'")])];
+    const lists = await Promise.all(names.map((n) => fetch(`${TCGDEX}/cards?name=eq:${encodeURIComponent(n)}`).then((r) => (r.ok ? r.json() : [])).catch(() => null)));
+    if (lists.every((l) => !l)) return null; // hors ligne : on réessaiera
+    const era = altEra(setId), nat = (a, b) => a.id.localeCompare(b.id, 'en', { numeric: true });
+    // Même époque d'abord (sm1 avant sm2…), jamais Pocket (cartes numériques A1, B1…)
+    const cands = lists.flatMap((l) => l ?? []).filter((x) => x.image && !/^[AB]\d|^P-A/.test(x.id));
+    const url = (cands.filter((x) => era && x.id.toLowerCase().startsWith(era)).sort(nat)[0] ?? cands.sort(nat)[0])?.image ?? '';
+    try { localStorage.setItem(key, url); } catch { /* stockage plein */ }
+    return url || null;
+  })().finally(() => altPending.delete(key)));
+  return altPending.get(key);
+}
+// Par identifiant de carte : nom TCGdex pris dans la fiche du set (gardée sur le téléphone), sinon dans la fiche de la carte
+async function altImage(cardId) {
+  const setId = setIdOf(cardId);
+  const set = await getSet(setId).catch(() => null);
+  const name = set?.cards?.find((c) => c.id === cardId)?.name ?? (await fetchCard(cardId).catch(() => null))?.name;
+  return name ? altImageByName(name, setId) : null;
+}
 
 // Fiche TCGplayer (= PokemonPriceTracker) : accepte un numéro ou une adresse …/product/123456
 const parseTcgplayerId = (v) => {
@@ -778,8 +809,8 @@ function describe(i) {
 function itemList(items, note = null) {
   return `<ul class="list">${items.map((i) => `
     <li><a href="#/item/${i.id}">
-      ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
-        : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}">${CATEGORIES[i.category]}</span>`}
+      ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}"${cardAttr(i)} onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
+        : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}"${cardAttr(i)}>${CATEGORIES[i.category]}</span>`}
       <span><span class="name">${flag(i.language)} ${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
         <span class="sub">${esc(describe(i))}</span>${note ? `<br><span class="sub stale">${esc(note(i))}</span>` : ''}</span>
       <span class="price">${isSold(i) ? `${eur(proceedsOf(i))}<br><span class="sub">vendu</span>` : isOpened(i) ? `${costOf(i) != null ? eur(costOf(i)) : '—'}<br><span class="sub">ouvert</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
@@ -824,8 +855,8 @@ function holoEffect(el) {
 function itemGrid(items) {
   return `<ul class="list grid">${items.map((i) => `
     <li${i.category === 'scelle' ? ' class="sealed"' : ''}><a href="#/item/${i.id}" title="${esc(`${i.name} · ${describe(i)}`)}">
-      ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
-        : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}"${i.category === 'scelle' && i.cardmarket_id && !i.photo_path ? ` data-cm="${Number(i.cardmarket_id)}"` : ''}>${esc(i.name)}</span>`}
+      ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}"${cardAttr(i)} onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
+        : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}"${cardAttr(i)}${i.category === 'scelle' && i.cardmarket_id && !i.photo_path ? ` data-cm="${Number(i.cardmarket_id)}"` : ''}>${esc(i.name)}</span>`}
       ${i.quantity > 1 ? `<span class="qty">×${i.quantity}</span>` : ''}
       <span class="name">${flag(i.language)} ${esc(i.name)}</span>
       <span class="price">${isSold(i) ? `${eur(proceedsOf(i))} <span class="sub">vendu</span>` : isOpened(i) ? `<span class="sub">ouvert</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
@@ -847,6 +878,10 @@ async function hydrateThumbs() {
     if (!el.dataset.photo) continue;
     const url = await photoUrl(el.dataset.photo);
     if (url) el.outerHTML = `<img class="thumb" alt="" src="${esc(url)}">`;
+  }
+  for (const el of app.querySelectorAll('span.thumb[data-card]')) {
+    const url = await altImage(el.dataset.card);
+    if (url && el.isConnected) el.outerHTML = `<img class="thumb" loading="lazy" alt="" onerror="this.remove()" src="${esc(imgUrl(url))}">`;
   }
 }
 
@@ -2037,7 +2072,7 @@ async function viewItem(id) {
   // Hors ligne : fiche sans historique plutôt qu'une erreur
   if (error && offlineSince && isNetErr(error)) hist = [];
   else if (error) throw error;
-  const img = i.image_url ? imgUrl(i.image_url, 'high') : await photoUrl(i.photo_path);
+  const img = i.image_url ? imgUrl(i.image_url, 'high') : (await photoUrl(i.photo_path)) ?? (i.tcgdex_id && i.category !== 'scelle' ? await altImage(i.tcgdex_id).then((u) => (u ? imgUrl(u, 'high') : null)) : null);
   const photo = i.image_url && i.photo_path ? await photoUrl(i.photo_path) : null;
   const cur = i.current;
   const cost = costOf(i);
@@ -2536,7 +2571,7 @@ async function viewOpportunities() {
 
   const wishRows = wishes.map((w) => {
     const o = w.kind === 'scelle' ? sealedOpportunity(cat.byId.get(w.cardmarket_id)) : w.tcgdex_id ? cardOpp(w.tcgdex_id, w.variant) : null;
-    return o && { o, sealed: w.kind === 'scelle', name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? sealedImg(cat.byId.get(w.cardmarket_id)) : null), lang: w.language, cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
+    return o && { o, sealed: w.kind === 'scelle', card: w.kind !== 'scelle' ? w.tcgdex_id : null, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? sealedImg(cat.byId.get(w.cardmarket_id)) : null), lang: w.language, cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
   }).filter(Boolean);
   const seen = new Set();
   const ownedRows = owned.map((i) => {
@@ -2546,7 +2581,7 @@ async function viewOpportunities() {
     const o = i.category === 'scelle' ? (i.cardmarket_id ? sealedOpportunity(cat.byId.get(i.cardmarket_id)) : null)
       : i.category === 'carte' && i.cardmarket_id ? cmOpp(i)
       : i.category === 'carte' && i.tcgdex_id && cards.has(i.tcgdex_id) ? cardOpp(i.tcgdex_id, i.variant) : null;
-    return o && { o, sealed: i.category === 'scelle', name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? sealedImg(cat.byId.get(i.cardmarket_id)) : null), href: `#/item/${i.id}`, lang: i.language,
+    return o && { o, sealed: i.category === 'scelle', card: i.category !== 'scelle' ? i.tcgdex_id : null, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? sealedImg(cat.byId.get(i.cardmarket_id)) : null), href: `#/item/${i.id}`, lang: i.language,
       cm: i.category === 'scelle' || i.cardmarket_id ? i.cardmarket_id : cmOf(i.tcgdex_id, i.variant) };
   }).filter(Boolean);
   const catRows = cat.products.filter((p) => p.price >= OPP.sealedMin).map((p) => {
@@ -2570,7 +2605,7 @@ async function viewOpportunities() {
       <a class="timg" href="${r.href ?? (r.cm ? cardmarketUrl(r.cm, r.lang) : '#')}"${r.href ? '' : ' target="_blank" rel="noopener"'}>
         ${r.img?.logo ? (() => { const [first, ...rest] = String(r.img.logo).split(' ').filter(Boolean);
             return `<img class="thumb logoimg" loading="lazy" referrerpolicy="no-referrer" alt="" onerror="tileImgFail(this)" data-name="${esc(r.name)}" data-alt="${esc(rest.map(imgUrl).join(' '))}" src="${esc(imgUrl(first))}">`; })()
-          : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="tileImgFail(this)" alt="" data-name="${esc(r.name)}" data-alt="${esc(String(r.img.alt ?? '').split(' ').filter(Boolean).map(imgUrl).join(' '))}" src="${esc(imgUrl(r.img.src ?? r.img))}">` : `<span class="thumb">${esc(r.name)}</span>`}
+          : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="${r.card ? 'thumbFail(this)' : 'tileImgFail(this)'}" alt="" data-name="${esc(r.name)}"${r.card ? ` data-card="${esc(r.card)}"` : ''} data-alt="${esc(String(r.img.alt ?? '').split(' ').filter(Boolean).map(imgUrl).join(' '))}" src="${esc(imgUrl(r.img.src ?? r.img))}">` : `<span class="thumb"${r.card ? ` data-card="${esc(r.card)}"` : ''}>${esc(r.name)}</span>`}
         <span class="badge opp ${r.o.drop >= OPP.strong ? 'strong' : ''}">${pct(r.o.drop)}</span></a>
       <div class="tname">${r.flag ? `${flag(r.flag)} ` : ''}${esc(r.name)}</div>
       ${r.sub ? `<div class="tsub">${esc(r.sub)}</div>` : ''}
@@ -2606,6 +2641,7 @@ async function viewOpportunities() {
       Cartes : moyenne des ventes sur 7 jours comparée à celle sur 30 jours, pour tes souhaits et tes cartes d'au moins ${OPP.cardMin} € ; tes cartes suivies par le guide Cardmarket : prix du jour comparé à la moyenne 30 jours.
       Catalogue cartes : toutes époques, extensions internationales (anglais, français et autres langues européennes partagent la même fiche Cardmarket) et japonaises ; baisse entre 15 et 60 % confirmée par la vente de la veille et la tendance.
       Cardmarket ne publie pas de prix par état : pour approcher l'Excellent / Near Mint, une carte dont l'offre la moins chère vaut moins de 40 % de sa moyenne 30 jours est écartée (signe d'exemplaires abîmés qui faussent les moyennes). Gradées : non couvertes, faute de source de prix pour tout le marché.</p>`;
+  hydrateThumbs();
   document.querySelector('.opptiles').addEventListener('click', (e) => {
     const t = e.target.closest('[data-sec]');
     if (!t) return;
@@ -2723,7 +2759,7 @@ async function viewWishlist() {
     for (const r of rows) { const k = r.w.set_name || 'Sans extension'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
     const tile = ({ w, price, hit }) => `<li class="ttile wish${hit ? ' hit' : ''}">
       <a class="timg" href="${w.cardmarket_id ? cardmarketUrl(w.cardmarket_id, w.language) : cardmarketSearchUrl(w.name)}" target="_blank" rel="noopener">
-        ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<span class="thumb">${esc(w.name)}</span>`}
+        ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer"${cardAttr(w)} onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<span class="thumb"${cardAttr(w)}>${esc(w.name)}</span>`}
         ${hit ? '<span class="badge hitb">au prix cible</span>' : ''}</a>
       <div class="tname">${flag(w.language)} ${esc(w.name)}</div>
       <div class="tsub">${esc([w.set_name, w.card_number, w.variant && w.variant !== 'normal' ? VARIANTS[w.variant] ?? w.variant : null].filter(Boolean).join(' · '))}</div>
@@ -2735,6 +2771,7 @@ async function viewWishlist() {
       ${[...groups].map(([k, rs]) => `<div class="wgroup"><h3>${esc(k)} <span class="muted small">(${rs.length})</span>${rs.length > 1 ? ` <button class="link small" type="button" data-removeset="${esc(k)}">Retirer ce set</button>` : ''}</h3>
         <ul class="tgrid">${rs.map(tile).join('')}</ul></div>`).join('')}
       <p class="muted small">Prix Cardmarket du jour, toutes langues confondues : moyenne des ventes 30 jours pour les cartes, prix moyen de vente pour le scellé.</p>`;
+    hydrateThumbs();
   };
   await render();
   // Souhaits sans image (ex. cartes McDonald's sans image TCGdex) : photo TCGplayer retrouvée une fois, puis enregistrée
