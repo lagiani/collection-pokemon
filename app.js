@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 83;
+const APP_VERSION = 84;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -752,8 +752,29 @@ function itemList(items, note = null) {
     </a></li>`).join('')}</ul>`;
 }
 
-// Remplace les vignettes sans image officielle par la photo personnelle
+// Catalogue en grille : photo, nom, valeur ; la tuile ouvre la fiche complète (même lien que la liste)
+function itemGrid(items) {
+  return `<ul class="list grid">${items.map((i) => `
+    <li><a href="#/item/${i.id}" title="${esc(`${i.name} · ${describe(i)}`)}">
+      ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
+        : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}"${i.category === 'scelle' && i.cardmarket_id && !i.photo_path ? ` data-cm="${Number(i.cardmarket_id)}"` : ''}>${esc(i.name)}</span>`}
+      ${i.quantity > 1 ? `<span class="qty">×${i.quantity}</span>` : ''}
+      <span class="name">${flag(i.language)} ${esc(i.name)}</span>
+      <span class="price">${isSold(i) ? `${eur(proceedsOf(i))} <span class="sub">vendu</span>` : isOpened(i) ? `<span class="sub">ouvert</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
+    </a></li>`).join('')}</ul>`;
+}
+
+// Remplace les vignettes sans image officielle par la photo personnelle,
+// ou (scellé de la grille) par l'image du catalogue Cardmarket
 async function hydrateThumbs() {
+  const cms = app.querySelectorAll('[data-cm]');
+  if (cms.length) {
+    const cat = await getSealedCatalog().catch(() => null);
+    for (const el of cms) {
+      const img = cat?.byId.get(Number(el.dataset.cm))?.img;
+      if (img && el.isConnected) el.outerHTML = `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(img)}">`;
+    }
+  }
   for (const el of app.querySelectorAll('[data-photo]')) {
     if (!el.dataset.photo) continue;
     const url = await photoUrl(el.dataset.photo);
@@ -988,7 +1009,7 @@ function mergeCandidates(i, items) {
 // ---------------------------------------------------------------------------
 // Catalogue
 // ---------------------------------------------------------------------------
-const catState = { q: '', cat: '', sub: '', sort: 'valeur', set: '' };
+const catState = { q: '', cat: '', sub: '', sort: 'valeur', set: '', view: (() => { try { return localStorage.getItem('catview') || 'grille'; } catch { return 'grille'; } })() };
 // Sous-catégories du catalogue : type de produit (scellé), société de gradation (gradées), extension (cartes)
 const NO_SET = 'Sans extension';
 const SUBS = {
@@ -1014,6 +1035,7 @@ async function viewCatalogue(filter) {
       <option value="extension">Extension</option>
     </select>
     <div class="selrow"><p class="muted small" id="count"></p>${selToggle()}</div>
+    <div class="seg viewseg" id="viewmode"><button data-v="grille" aria-pressed="${catState.view === 'grille'}">Grille</button><button data-v="liste" aria-pressed="${catState.view === 'liste'}">Liste</button></div>
     <div id="results"></div>`;
   bindSelToggle();
   document.getElementById('sort').value = catState.sort;
@@ -1072,12 +1094,21 @@ async function viewCatalogue(filter) {
             return `${lines} · coût ${eur(c)} · cartes tirées ${eur(v)} · bilan ${v - c >= 0 ? '+' : ''}${eur(v - c)}`;
           })()
           : `${lines} · ${eur(sum)}`;
-    document.getElementById('results').innerHTML = list.length ? itemList(list) : '<p class="muted">Aucun élément.</p>';
+    document.getElementById('results').innerHTML = list.length ? (catState.view === 'grille' ? itemGrid(list) : itemList(list)) : '<p class="muted">Aucun élément.</p>';
     selectable(document.getElementById('results'), () => list);
     hydrateThumbs();
   };
   document.getElementById('q').addEventListener('input', (e) => { catState.q = e.target.value; render(); });
   document.getElementById('sort').addEventListener('change', (e) => { catState.sort = e.target.value; render(); });
+  // Vue grille ou liste : choix retenu sur le téléphone
+  document.getElementById('viewmode').addEventListener('click', (e) => {
+    const v = e.target.closest('button')?.dataset.v;
+    if (!v || v === catState.view) return;
+    catState.view = v;
+    try { localStorage.setItem('catview', v); } catch { /* stockage indisponible */ }
+    document.querySelectorAll('#viewmode button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === v));
+    render();
+  });
   document.getElementById('cats').addEventListener('click', (e) => {
     if (e.target.tagName !== 'BUTTON') return;
     if (catState.cat !== e.target.dataset.cat) catState.sub = '';
