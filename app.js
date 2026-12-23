@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 90;
+const APP_VERSION = 91;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -2425,24 +2425,27 @@ async function viewOpportunities() {
   [wishRows, ownedRows, catRows, cardRows].forEach((r) => r.sort(byDrop));
 
   const pct = (d) => `−${Math.round(d * 100)} %`;
-  const row = (r) => `<li><div class="wrow">
-      ${r.img?.logo ? `<div class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(imgUrl(r.img.logo))}"></div>`
-        : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(r.img))}">` : `<div class="thumb">${r.kind ?? ''}</div>`}
-      <span>${r.flag ? `${flag(r.flag)} ` : ''}${r.href ? `<a class="name" href="${r.href}">${esc(r.name)}</a>` : `<span class="name">${esc(r.name)}</span>`}
-        ${r.sub ? `<br><span class="sub">${esc(r.sub)}</span>` : ''}
-        <br><span class="sub">${eur(r.o.now)} (${r.o.nowLabel}) au lieu de ${eur(r.o.ref)} (${r.o.refLabel})${r.o.low ? ` · plus bas en vente ${eur(r.o.low)}` : ''}</span>
-        ${r.cm ? `<br><span class="small">${cardmarketLink(r.cm)}</span>` : ''}</span>
-      <span class="price"><span class="opp ${r.o.drop >= OPP.strong ? 'strong' : ''}">${pct(r.o.drop)}</span><br><span class="sub">${r.o.drop >= OPP.strong ? 'forte décote' : 'décote'}</span></span>
-    </div></li>`;
+  const row = (r) => `<li class="ttile">
+      <a class="timg" href="${r.href ?? (r.cm ? cardmarketUrl(r.cm) : '#')}"${r.href ? '' : ' target="_blank" rel="noopener"'}>
+        ${r.img?.logo ? `<span class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" alt="" onerror="this.remove()" src="${esc(imgUrl(r.img.logo))}"></span>`
+          : r.img ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(r.img))}">` : `<span class="thumb">${esc(r.name)}</span>`}
+        <span class="badge opp ${r.o.drop >= OPP.strong ? 'strong' : ''}">${pct(r.o.drop)}</span></a>
+      <div class="tname">${r.flag ? `${flag(r.flag)} ` : ''}${esc(r.name)}</div>
+      ${r.sub ? `<div class="tsub">${esc(r.sub)}</div>` : ''}
+      <div class="tprice" title="${esc(`${eur(r.o.now)} (${r.o.nowLabel}) au lieu de ${eur(r.o.ref)} (${r.o.refLabel})`)}"><strong>${eur(r.o.now)}</strong> <s>${eur(r.o.ref)}</s></div>
+      ${r.o.low ? `<div class="tsub">plus bas en vente ${eur(r.o.low)}</div>` : ''}
+      ${r.cm ? `<div class="small">${cardmarketLink(r.cm, 'Cardmarket ›')}</div>` : ''}
+    </li>`;
   // Parties repliées : on les ouvre en touchant leur titre
   const section = (title, rows, empty, max = Infinity) => `<details class="card oppsec"><summary><strong>${title}</strong>
       <span class="muted small">${rows.length ? `${Math.min(rows.length, max)} décote${rows.length > 1 ? 's' : ''}` : 'aucune'}</span></summary>${rows.length
-    ? `<ul class="list">${rows.slice(0, max).map(row).join('')}</ul>${rows.length > max ? `<p class="muted small">Les ${max} plus fortes décotes sur ${rows.length}.</p>` : ''}`
+    ? `<ul class="tgrid">${rows.slice(0, max).map(row).join('')}</ul>${rows.length > max ? `<p class="muted small">Les ${max} plus fortes décotes sur ${rows.length}.</p>` : ''}`
     : `<p class="muted">${empty}</p>`}</details>`;
   const refDays = Math.max(0, ...cat.products.map((p) => p.refDays));
   document.getElementById('opps').innerHTML = `
     <p class="muted small">Signaux à vérifier, pas des conseils d'achat : une baisse peut venir d'une réimpression, d'un engouement retombé ou d'une vente isolée.
-      Prix Cardmarket toutes langues et tous états confondus. Décote dès ${Math.round(OPP.min * 100)} %, forte décote dès ${Math.round(OPP.strong * 100)} %, confirmée par la tendance Cardmarket.</p>
+      Prix Cardmarket toutes langues et tous états confondus. Décote dès ${Math.round(OPP.min * 100)} %, forte décote dès ${Math.round(OPP.strong * 100)} %, confirmée par la tendance Cardmarket.
+      Sur chaque tuile : prix actuel, puis prix de référence barré.</p>
     ${section('Ta liste de souhaits', wishRows, wishes.length ? 'Aucun de tes souhaits n\'est en décote aujourd\'hui.' : 'Ta liste de souhaits est vide : ajoute-y ce que tu cherches pour être prévenu ici.')}
     ${section('Ce que tu possèdes déjà', ownedRows, 'Aucun produit ni aucune carte de ta collection n\'est en décote aujourd\'hui.')}
     ${section('Catalogue scellé (20 € et plus)', catRows, refDays < OPP.minDays ? `Pas encore assez d'historique (${refDays} relevés, il en faut ${OPP.minDays}).` : 'Aucune décote dans le catalogue aujourd\'hui.', OPP.catalogMax)}
@@ -2555,12 +2558,16 @@ async function viewWishlist() {
     const prices = await Promise.all(wishes.map(wishPrice));
     const rows = wishes.map((w, n) => ({ w, price: prices[n], hit: w.target_price != null && prices[n] != null && prices[n] <= Number(w.target_price) }))
       .sort((a, b) => b.hit - a.hit);
-    list.innerHTML = `<ul class="list">${rows.map(({ w, price, hit }) => `<li class="wish${hit ? ' hit' : ''}"><div class="wrow">
-      ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<div class="thumb">${w.kind === 'scelle' ? 'Scellé' : 'Carte'}</div>`}
-      <span><span class="name">${flag(w.language)} ${esc(w.name)}</span><br><span class="sub">${esc([w.set_name, w.card_number, w.variant && w.variant !== 'normal' ? VARIANTS[w.variant] ?? w.variant : null].filter(Boolean).join(' · '))}</span>
-        <br><span class="sub">Cible : ${w.target_price != null ? eur(w.target_price) : '—'}${hit ? ' · <strong class="up">au prix cible</strong>' : ''}${w.notes ? ` · ${esc(maskText(w.notes))}` : ''}</span>
-        <br><button class="link" data-target="${w.id}">Changer la cible</button> · <button class="link" data-remove="${w.id}">Retirer</button></span>
-      <span class="price">${eur(price)}<br><span class="sub">Cardmarket</span></span></div></li>`).join('')}</ul>
+    list.innerHTML = `<ul class="tgrid">${rows.map(({ w, price, hit }) => `<li class="ttile wish${hit ? ' hit' : ''}">
+      <a class="timg" href="${w.cardmarket_id ? cardmarketUrl(w.cardmarket_id) : cardmarketSearchUrl(w.name)}" target="_blank" rel="noopener">
+        ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<span class="thumb">${esc(w.name)}</span>`}
+        ${hit ? '<span class="badge hitb">au prix cible</span>' : ''}</a>
+      <div class="tname">${flag(w.language)} ${esc(w.name)}</div>
+      <div class="tsub">${esc([w.set_name, w.card_number, w.variant && w.variant !== 'normal' ? VARIANTS[w.variant] ?? w.variant : null].filter(Boolean).join(' · '))}</div>
+      <div class="tprice"><strong>${eur(price)}</strong> <span class="tsub">cible ${w.target_price != null ? eur(w.target_price) : '—'}</span></div>
+      ${w.notes ? `<div class="tsub">${esc(maskText(w.notes))}</div>` : ''}
+      <div class="small"><button class="link" data-target="${w.id}">Cible</button> · <button class="link" data-remove="${w.id}">Retirer</button></div>
+    </li>`).join('')}</ul>
       <p class="muted small">Prix Cardmarket du jour, toutes langues confondues : moyenne des ventes 30 jours pour les cartes, prix moyen de vente pour le scellé.</p>`;
   };
   await render();
