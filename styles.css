@@ -397,3 +397,9 @@ details.fold { margin-bottom: 8px; }
 a.eye { text-decoration: none; }
 #gq { width: 100%; margin-bottom: 6px; }
 .gsec h3 { margin: 18px 0 6px; font-size: 1rem; }
+/* Explication repliée (accueil) */
+details.howto { margin: 10px 0 6px; }
+details.howto summary { cursor: pointer; list-style: none; }
+details.howto summary::-webkit-details-marker { display: none; }
+details.howto[open] summary { margin-bottom: 4px; }
+details.howto p { margin: 0; }
