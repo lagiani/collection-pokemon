@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 98;
+const APP_VERSION = 99;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1474,7 +1474,7 @@ async function viewSet(key) {
   for (const w of await loadWishes().catch(() => [])) if (w.tcgdex_id) wished.set(wishKey(w.tcgdex_id, w.variant), w.id);
   const wishLang = sets[0].id.startsWith('en-') ? 'EN' : 'FR';
   const wishRow = (s, c, variant) => ({ kind: 'carte', name: c.name, tcgdex_id: c.id, variant: variant ?? null, set_name: s.name,
-    card_number: `${c.localId}${s.cardCount?.official ? '/' + s.cardCount.official : ''}`, image_url: c.image ?? null, language: wishLang, target_price: null, notes: null });
+    card_number: `${c.localId}${s.cardCount?.official ? '/' + s.cardCount.official : ''}`, image_url: c.image ?? details?.[c.id]?.img ?? null, language: wishLang, target_price: null, notes: null });
   const missingSlots = () => sets.flatMap((s) => slotsOf(s.cards ?? []).filter((x) => !x.have).map((x) => ({ ...x, s })));
 
   const unit = () => (mode === 'cards' ? 'carte' : 'emplacement');
@@ -1497,8 +1497,8 @@ async function viewSet(key) {
     const missAll = tab === 'miss' ? missingSlots() : [];
     const toWish = missAll.filter((x) => !wished.has(wishKey(x.c.id, x.variant)));
     document.getElementById('grid').innerHTML = (missAll.length ? `<div class="wishbar">
-        ${toWish.length ? `<button class="secondary small" type="button" id="wishall">♡ Ajouter ${toWish.length > 1 ? `les ${toWish.length} manquantes` : 'la manquante'} à mes souhaits</button>` : '<span class="small up">♥ Toutes les manquantes sont dans tes souhaits</span>'}
-        ${missAll.length - toWish.length && toWish.length ? `<span class="muted small">${missAll.length - toWish.length} déjà dans tes souhaits</span>` : ''}</div>` : '') + sets.map((s) => {
+        ${toWish.length ? `<button class="secondary small" type="button" id="wishall">♡ Ajouter ${toWish.length > 1 ? `les ${toWish.length} manquantes` : 'la manquante'} à mes souhaits</button>` : ''}
+        ${missAll.length - toWish.length ? `<button class="secondary small" type="button" id="wishnone">♥ Retirer ${missAll.length - toWish.length > 1 ? `les ${missAll.length - toWish.length}` : 'la carte'} de mes souhaits</button>` : ''}</div>` : '') + sets.map((s) => {
       let slots = slotsOf(s.cards ?? []).filter((x) => x.have === (tab === 'have'));
       // Manquantes : de la moins chère à la plus chère (sans prix à la fin)
       if (tab === 'miss' && details) slots = slots.sort((a, b) => (a.price ?? Infinity) - (b.price ?? Infinity));
@@ -1534,7 +1534,18 @@ async function viewSet(key) {
   });
   // Souhaits : une carte (bouton ♡ / ♥) ou toutes les manquantes d'un coup
   document.getElementById('grid').addEventListener('click', async (e) => {
-    const one = e.target.closest('[data-wish]'), all = e.target.closest('#wishall');
+    const one = e.target.closest('[data-wish]'), all = e.target.closest('#wishall'), none = e.target.closest('#wishnone');
+    if (none) {
+      const keys = missingSlots().map((x) => wishKey(x.c.id, x.variant)).filter((k) => wished.has(k));
+      if (!keys.length || !confirm(`Retirer ${keys.length} carte${keys.length > 1 ? 's' : ''} de ce set de ta liste de souhaits ?`)) return;
+      none.disabled = true;
+      const { error } = await sb.from('wishlist').delete().in('id', keys.map((k) => wished.get(k)));
+      if (error) { none.disabled = false; return toast('Erreur : ' + error.message); }
+      keys.forEach((k) => wished.delete(k));
+      toast(`${keys.length} carte${keys.length > 1 ? 's retirées' : ' retirée'} de tes souhaits`);
+      draw();
+      return;
+    }
     if (one) {
       const key = one.dataset.wish, [id, v] = key.split('|');
       one.disabled = true;
@@ -2670,7 +2681,10 @@ async function viewWishlist() {
     const prices = await Promise.all(wishes.map(wishPrice));
     const rows = wishes.map((w, n) => ({ w, price: prices[n], hit: w.target_price != null && prices[n] != null && prices[n] <= Number(w.target_price) }))
       .sort((a, b) => b.hit - a.hit);
-    list.innerHTML = `<ul class="tgrid">${rows.map(({ w, price, hit }) => `<li class="ttile wish${hit ? ' hit' : ''}">
+    // Groupes par extension (ordre d'ajout), avec retrait du groupe en un geste
+    const groups = new Map();
+    for (const r of rows) { const k = r.w.set_name || 'Sans extension'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+    const tile = ({ w, price, hit }) => `<li class="ttile wish${hit ? ' hit' : ''}">
       <a class="timg" href="${w.cardmarket_id ? cardmarketUrl(w.cardmarket_id, w.language) : cardmarketSearchUrl(w.name)}" target="_blank" rel="noopener">
         ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<span class="thumb">${esc(w.name)}</span>`}
         ${hit ? '<span class="badge hitb">au prix cible</span>' : ''}</a>
@@ -2679,11 +2693,43 @@ async function viewWishlist() {
       <div class="tprice"><strong>${eur(price)}</strong> <span class="tsub">cible ${w.target_price != null ? eur(w.target_price) : '—'}</span></div>
       ${w.notes ? `<div class="tsub">${esc(maskText(w.notes))}</div>` : ''}
       <div class="small"><button class="link" data-target="${w.id}">Cible</button> · <button class="link" data-remove="${w.id}">Retirer</button></div>
-    </li>`).join('')}</ul>
+    </li>`;
+    list.innerHTML = `${wishes.length > 1 ? `<p class="wishbar"><span class="muted small">${wishes.length} souhaits</span><button class="link small" type="button" data-removeall="1">Tout retirer</button></p>` : ''}
+      ${[...groups].map(([k, rs]) => `<div class="wgroup"><h3>${esc(k)} <span class="muted small">(${rs.length})</span>${rs.length > 1 ? ` <button class="link small" type="button" data-removeset="${esc(k)}">Retirer ce set</button>` : ''}</h3>
+        <ul class="tgrid">${rs.map(tile).join('')}</ul></div>`).join('')}
       <p class="muted small">Prix Cardmarket du jour, toutes langues confondues : moyenne des ventes 30 jours pour les cartes, prix moyen de vente pour le scellé.</p>`;
   };
   await render();
+  // Souhaits sans image (ex. cartes McDonald's sans image TCGdex) : photo TCGplayer retrouvée une fois, puis enregistrée
+  (async () => {
+    const todo = wishes.filter((w) => w.kind === 'carte' && w.tcgdex_id && !w.image_url).slice(0, 60);
+    let found = 0;
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      while (todo.length) {
+        const w = todo.shift();
+        const card = await fetchCard(w.tcgdex_id).catch(() => null);
+        const tp = (card?.variants_detailed ?? []).map((x) => x.thirdParty?.tcgplayer).find(Number.isInteger);
+        const url = card?.image ?? (tp ? tcgplayerImage(tp) : null);
+        if (!url) continue;
+        const { error } = await sb.from('wishlist').update({ image_url: url }).eq('id', w.id);
+        if (!error) { w.image_url = url; found++; }
+      }
+    }));
+    if (found && document.body.contains(list)) render();
+  })();
   list.addEventListener('click', async (e) => {
+    const many = e.target.closest('[data-removeset], [data-removeall]');
+    if (many) {
+      const gone = many.dataset.removeall ? wishes : wishes.filter((w) => (w.set_name || 'Sans extension') === many.dataset.removeset);
+      if (!confirm(many.dataset.removeall ? `Retirer tes ${gone.length} souhaits ?` : `Retirer les ${gone.length} cartes de « ${many.dataset.removeset} » de ta liste de souhaits ?`)) return;
+      const { error } = await sb.from('wishlist').delete().in('id', gone.map((w) => w.id));
+      if (error) return toast('Erreur : ' + error.message);
+      const ids = new Set(gone.map((w) => w.id));
+      wishes = wishes.filter((w) => !ids.has(w.id));
+      toast(`${gone.length} souhait${gone.length > 1 ? 's retirés' : ' retiré'}`);
+      render();
+      return;
+    }
     const t = e.target.closest('[data-target]'), r = e.target.closest('[data-remove]');
     if (t) {
       const w = wishes.find((x) => String(x.id) === t.dataset.target);

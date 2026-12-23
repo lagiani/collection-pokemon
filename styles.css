@@ -391,3 +391,5 @@ details.fold { margin-bottom: 8px; }
 .wishbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 10px; }
 .results .missing .wishbtn { display: block; padding: 2px 0 0; color: var(--ink-2); }
 .results .missing .wishbtn.on { color: var(--up); }
+.wgroup h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 18px 0 4px; font-size: 1rem; }
+.wgroup h3 .link { margin-left: auto; }
