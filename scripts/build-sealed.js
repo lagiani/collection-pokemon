@@ -113,7 +113,10 @@ const TP_MANUAL = { 905506: 190360 /* General Mills 2018 Sun & Moon */,
 // Produits absents de TCGplayer : photo prise sur leur fiche Cardmarket, rangée dans data/img/scelle/<id>.jpg
 const LOCAL_IMG = new Set([287086 /* Platinum Poster Pack */, 829963 /* Adventure Collection Gift Box: Blastoise */]);
 function words(s) {
-  const t = s.replace(/[’']/g, '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const t = s.replace(/[’']/g, '')
+    // Traductions divergentes des titres japonais (Cardmarket / TCGplayer)
+    .replace(/\btriplet\b/gi, 'triple').replace(/\btransfiguration\b/gi, 'transformation').replace(/\btowering\b/gi, 'skyscraping')
+    .replace(/\bmatchless\b/gi, 'peerless').replace(/\bshocking volt\b/gi, 'amazing volt').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/\bbooster pack\b/g, 'booster').replace(/\b(\d+)[- ]pack\b/g, '$1pack');
   // pluriels ramenés au singulier (« Tins » = « Tin », « Legends » = « Legend »)
   return new Set(t.split(/[^a-z0-9]+/).filter((w) => w && !TP_STOP.has(w)).map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w)));
@@ -127,16 +130,26 @@ async function tcgplayerSealed() {
   for (let k = 0; k < groups.length; k += 8) {
     const lists = await Promise.all(groups.slice(k, k + 8).map((g) =>
       fetchJson(`https://tcgcsv.com/tcgplayer/${g.cat}/${g.groupId}/products`, opts).then((d) => d.results).catch(() => [])));
-    for (const p of lists.flat()) {
+    for (const [gi, list] of lists.entries()) for (const p of list.map((x) => ({ ...x, g: groups[k + gi] }))) {
       // Les cartes ont un numéro ou une rareté ; le reste est du scellé
       if ((p.extendedData ?? []).some((e) => e.name === 'Number' || e.name === 'Rarity')) continue;
-      out.push({ id: p.productId, w: words(p.name) });
+      out.push({ id: p.productId, w: words(p.name), jp: p.g.cat === 85 });
     }
   }
   const index = new Map();
   out.forEach((p, n) => p.w.forEach((w) => index.set(w, [...(index.get(w) ?? []), n])));
   const digits = (ws) => [...ws].filter((w) => /^\d+$/.test(w)).sort().join(' ');
-  return (name) => {
+  // Scellé japonais : même titre (hors mots de format) et même format (booster, display, carton), sinon rien
+  const FILLER = new Set(['booster', 'box', 'pack', 'jp', 'japanese', 'high', 'class', 'master', 'enhanced', 'expansion']);
+  const kind = (ws) => (ws.has('case') ? 'case' : ws.has('box') && ws.has('booster') ? 'box' : ws.has('booster') ? 'pack' : null);
+  const core = (ws) => [...ws].filter((w) => !FILLER.has(w)).sort().join(' ');
+  const jpByCore = new Map();
+  for (const p of out.filter((x) => x.jp && kind(x.w))) {
+    const k = `${kind(p.w)}|${core(p.w)}`;
+    jpByCore.set(k, jpByCore.has(k) ? null : p.id); // deux produits pour la même clé : ambigu, ignoré
+  }
+  const match = (name, jpOnly = false) => {
+    if (jpOnly) { const a = words(name); return kind(a) ? jpByCore.get(`${kind(a)}|${core(a)}`) ?? null : null; }
     const a = words(name), da = digits(a);
     const scores = [...new Set([...a].flatMap((w) => index.get(w) ?? []))].map((n) => out[n])
       .filter((p) => digits(p.w) === da)
@@ -146,6 +159,8 @@ async function tcgplayerSealed() {
       }).sort((x, y) => y.s - x.s);
     return scores[0]?.s >= 0.65 && !(scores[1]?.s > scores[0].s - 0.1) ? scores[0].id : null;
   };
+  match.jpIds = new Set(out.filter((p) => p.jp).map((p) => p.id));
+  return match;
 }
 
 const median = (xs) => {
@@ -173,7 +188,10 @@ async function main() {
     .sort((a, b) => b.name.length - a.name.length).map((s) => [new RegExp(`(^|[^\\w])${escapeRx(s.name)}(?=$|[^\\w])`, 'i'), s.id]);
   const setRx = sets.map(([en, fr]) => [new RegExp(`(^|[^\\w])${escapeRx(en)}(?=$|[^\\w])`, 'i'), en, fr]);
   const history = pastPrices(30);
-  const tcgplayerFor = await tcgplayerSealed().catch((e) => { console.log(`Images TCGplayer indisponibles : ${e.message}`); return () => null; });
+  const tcgplayerFor = await tcgplayerSealed().catch((e) => { console.log(`Images TCGplayer indisponibles : ${e.message}`); return Object.assign(() => null, { jpIds: new Set() }); });
+  // Extensions japonaises côté Cardmarket : celles dont un produit est déjà relié à du scellé japonais TCGplayer
+  const jpExp = new Set(catalog.products.filter((p) => tcgplayerFor.jpIds.has(TP_MANUAL[p.idProduct] ?? tcgplayerFor(p.name))).map((p) => p.idExpansion));
+  let jpExtra = 0;
   let withImage = 0;
   const products = [];
   for (const p of catalog.products) {
@@ -204,7 +222,8 @@ async function main() {
     const ref = past.length ? Math.round(median(past) * 100) / 100 : null;
     // [idProduct, nom Cardmarket, nom français, type, extension FR, prix (moyen de vente, à défaut tendance), plus bas, mots-clés, tendance,
     //  médiane 30 jours, jours relevés, id produit TCGplayer (image), extension TCGdex (logo, image de secours)]
-    const tp = LOCAL_IMG.has(p.idProduct) ? `data/img/scelle/${p.idProduct}.jpg` : TP_MANUAL[p.idProduct] ?? tcgplayerFor(p.name);
+    let tp = LOCAL_IMG.has(p.idProduct) ? `data/img/scelle/${p.idProduct}.jpg` : TP_MANUAL[p.idProduct] ?? tcgplayerFor(p.name);
+    if (!tp && jpExp.has(p.idExpansion) && (tp = tcgplayerFor(p.name, true))) jpExtra++;
     // Extension aussi pour les produits avec photo : son logo remplace une photo TCGplayer introuvable
     const setId = setIds.find(([rx]) => rx.test(p.name))?.[1] ?? null;
     if (tp) withImage++;
@@ -216,7 +235,7 @@ async function main() {
 
   fs.mkdirSync(path.dirname(OUT), { recursive: true });
   fs.writeFileSync(OUT, JSON.stringify({ updated: catalog.createdAt, products }));
-  console.log(`Images : ${withImage} produits reliés à TCGplayer.`);
+  console.log(`Images : ${withImage} produits reliés à TCGplayer (dont ${jpExtra} par les extensions japonaises).`);
   console.log(`Historique : ${history.length} jour(s) de prix relus (${history.map((h) => h.date).join(', ') || 'aucun'}).`);
   console.log(`${products.length} produits scellés écrits dans data/scelle.json (${Math.round(fs.statSync(OUT).size / 1024)} Ko).`);
 }

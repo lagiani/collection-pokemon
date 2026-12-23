@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 104;
+const APP_VERSION = 105;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -424,7 +424,8 @@ async function viewSearch() {
     const [cards, sealedRaw, logos] = await Promise.all([searchCards(q).catch(() => null), searchSealed(q).catch(() => []), getSetLogos().catch(() => ({}))]);
     const logoOf = (p) => String((p.setId && logos[p.setId]) ?? '').split(' ').filter(Boolean).map(imgUrl);
     // Scellé : produits rattachés à une extension (éditions européennes) d'abord, puis du plus cher au moins cher
-    const sealed = [...sealedRaw].sort((a, b) => (!!b.set - !!a.set) || (b.price ?? 0) - (a.price ?? 0));
+    // Langues suivies : français, anglais, japonais, chinois. Le coréen, le thaï et l'indonésien sont signalés dans le nom Cardmarket.
+    const sealed = sealedRaw.filter((p) => !/\b(korean|thai|indonesian)\b/i.test(p.en)).sort((a, b) => (!!b.set - !!a.set) || (b.price ?? 0) - (a.price ?? 0));
     if (me !== seq || !out.isConnected) return;
     const cardHtml = cards == null ? '<p class="muted small">TCGdex ne répond pas : réessaie plus tard.</p>' : cards.length ? `<div class="results">${cards.slice(0, 24).map((c) => `
       <a href="#/ajouter/${encodeURIComponent(c.id)}" title="Ajouter cette carte">
