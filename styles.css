@@ -316,3 +316,11 @@ details.fold { margin-bottom: 8px; }
 .list.grid .qty { position: absolute; top: 10px; right: 10px; background: rgba(0,0,0,.7); color: #fff; font-size: .7rem; font-weight: 700; border-radius: 999px; padding: 1px 6px; }
 .selecting .list.grid li a { grid-template-columns: none; }
 .selecting .list.grid li a::before { position: absolute; top: 10px; left: 10px; z-index: 1; background: var(--surface); }
+/* Fiche d'un objet */
+.big.hero { max-width: 260px; border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.55); margin: 4px auto 6px; }
+.itemhead { text-align: center; }
+.itemhead h2 { margin: 0 0 8px; font-size: 1.3rem; }
+.chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+.chip { font-size: .75rem; padding: 3px 9px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); white-space: nowrap; }
+.tiles.quad { grid-template-columns: repeat(2, 1fr); }
+.tiles.quad .sub { font-size: .72rem; color: var(--ink-2); margin-top: 2px; }

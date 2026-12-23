@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 86;
+const APP_VERSION = 87;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1867,18 +1867,29 @@ async function viewItem(id) {
   for (const h of hist) if (!byDay.has(h.date) || h.source === 'manuel') byDay.set(h.date, h.source === 'manuel' ? Number(h.value) : applyAdjust(h.value, i.price_adjust));
   const points = [...byDay].map(([d, v]) => ({ d, v }));
   if (points.length && points[points.length - 1].d !== today()) points.push({ d: today(), v: points[points.length - 1].v });
+  // Variation sur 30 jours de la valeur unitaire (dernier point d'il y a 30 jours ou plus, sinon le plus ancien)
+  const d30 = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const past = [...points].reverse().find((p) => p.d <= d30) ?? (points.length > 1 ? points[0] : null);
+  const now = points[points.length - 1];
+  const move30 = past && now && past.v > 0 && past !== now ? { d: now.v - past.v, pct: (100 * (now.v - past.v)) / past.v, since: past.d } : null;
+  // Pastilles d'identité : extension, numéro, version, état, gradation, quantité
+  const chips = [i.set_name, i.card_number, i.category === 'gradee' && (i.grader || i.grade) ? `${i.grader ?? ''} ${i.grade ?? ''}`.trim() : null,
+    i.category === 'scelle' ? i.product_type : null, i.variant && i.variant !== 'normal' ? VARIANTS[i.variant] ?? i.variant : null,
+    i.condition, i.quantity > 1 ? `×${i.quantity}` : null].filter(Boolean);
 
   app.innerHTML = `
     <div class="stack">
-      ${img ? `<img class="big" referrerpolicy="no-referrer" onerror="${photo ? `this.onerror=null;this.src='${esc(photo)}'` : 'this.remove()'}" alt="${esc(i.name)}" src="${esc(img)}">` : ''}
-      <div>
-        <h2 style="margin:0">${esc(i.name)}</h2>
-        <div class="muted">${esc(describe(i))}</div>
+      ${img ? `<img class="big hero" referrerpolicy="no-referrer" onerror="${photo ? `this.onerror=null;this.src='${esc(photo)}'` : 'this.remove()'}" alt="${esc(i.name)}" src="${esc(img)}">` : ''}
+      <div class="itemhead">
+        <h2>${flag(i.language)} ${esc(i.name)}</h2>
+        ${chips.length ? `<div class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div>` : ''}
+        ${isSold(i) || isOpened(i) ? `<div class="muted small">${esc(isSold(i) ? `vendu le ${frDate(i.sold_date)}` : `ouvert le ${frDate(i.opened_date)}`)}</div>` : ''}
       </div>
-      <div class="tiles">
+      <div class="tiles quad">
         <div class="tile"><div class="label">Valeur unitaire</div><div class="val">${eur(cur?.value)}</div></div>
         <div class="tile"><div class="label">Total (×${i.quantity})</div><div class="val">${cur ? eur(cur.value * i.quantity) : '—'}</div></div>
-        <div class="tile"><div class="label">Plus-value${isSold(i) ? ' réalisée' : ''}</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div></div>
+        <div class="tile"><div class="label">Plus-value${isSold(i) ? ' réalisée' : ''}</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div><div class="sub">${cost != null ? `payé ${eur(cost)}` : 'prix d\'achat non saisi'}</div></div>
+        <div class="tile"><div class="label">Sur 30 jours</div><div class="val ${move30 ? (move30.d >= 0 ? 'up' : 'down') : ''}">${move30 ? `${move30.pct >= 0 ? '+' : ''}${move30.pct.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %` : '—'}</div><div class="sub">${move30 ? `${move30.d >= 0 ? '+' : ''}${eur(move30.d)} l'unité` : 'pas assez d\'historique'}</div></div>
       </div>
       ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'moyenne des ventes Cardmarket sur 30 jours'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 && cur.source !== 'tcgdex' ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
@@ -1897,22 +1908,22 @@ async function viewItem(id) {
     ${staleNote(i) && cur && !isOut(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
     ${!isOut(i) && i.category === 'scelle' && !i.cardmarket_id ? `<div class="notice">Pas relié à un produit Cardmarket : pas de prix automatique. <button class="link" id="link">Relier à Cardmarket</button></div>` : ''}
     ${!isOut(i) && i.category !== 'scelle' && !i.tcgdex_id && !i.cardmarket_id ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
-    <div id="cmstats"></div>
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
-    <h2>Ajouter une valeur manuelle</h2>
-    <form id="manual" class="card stack">
+    <div id="cmstats"></div>
+    <details class="card fold"><summary><strong>Ajouter une valeur manuelle</strong></summary>
+    <form id="manual" class="stack" style="margin-top:8px">
       <div class="row2">
         <div><label for="m-val">Valeur unitaire (€)</label><input id="m-val" name="value" inputmode="decimal" required></div>
         <div><label for="m-date">Date</label><input id="m-date" name="date" type="date" value="${today()}" required></div>
       </div>
       <button class="secondary" type="submit">Enregistrer cette valeur</button>
-    </form>
-    <h2>Historique</h2>
+    </form></details>
+    <details class="card fold"><summary><strong>Historique des valeurs</strong><span class="muted small">${hist.length} relevé${hist.length > 1 ? 's' : ''}</span></summary>
     ${hist.length ? `<table class="simple"><thead><tr><th>Date</th><th>Source</th><th class="num">Valeur</th><th></th></tr></thead><tbody>
       ${[...hist].reverse().map((h) => `<tr><td>${new Date(h.date + 'T00:00:00').toLocaleDateString('fr-FR')}</td><td>${SOURCE_LABEL[h.source] ?? h.source}</td><td class="num">${eur(h.value)}</td>
         <td class="num">${h.source === 'manuel' ? `<button class="link" data-del="${h.id}" aria-label="Supprimer cette valeur">✕</button>` : ''}</td></tr>`).join('')}
-      </tbody></table>` : '<p class="muted">Aucune valeur enregistrée.</p>'}
+      </tbody></table>` : '<p class="muted">Aucune valeur enregistrée.</p>'}</details>
     <h2>Détails</h2>
     <dl class="facts card">
       <dt>Catégorie</dt><dd>${CATEGORIES[i.category]}</dd>
