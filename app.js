@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 95;
+const APP_VERSION = 96;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -789,7 +789,7 @@ function itemList(items, note = null) {
 // Catalogue en grille : photo, nom, valeur ; la tuile ouvre la fiche complète (même lien que la liste)
 function itemGrid(items) {
   return `<ul class="list grid">${items.map((i) => `
-    <li><a href="#/item/${i.id}" title="${esc(`${i.name} · ${describe(i)}`)}">
+    <li${i.category === 'scelle' ? ' class="sealed"' : ''}><a href="#/item/${i.id}" title="${esc(`${i.name} · ${describe(i)}`)}">
       ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}" onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
         : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}"${i.category === 'scelle' && i.cardmarket_id && !i.photo_path ? ` data-cm="${Number(i.cardmarket_id)}"` : ''}>${esc(i.name)}</span>`}
       ${i.quantity > 1 ? `<span class="qty">×${i.quantity}</span>` : ''}
@@ -2405,7 +2405,7 @@ async function viewOpportunities() {
 
   const wishRows = wishes.map((w) => {
     const o = w.kind === 'scelle' ? sealedOpportunity(cat.byId.get(w.cardmarket_id)) : w.tcgdex_id ? cardOpp(w.tcgdex_id, w.variant) : null;
-    return o && { o, name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? sealedImg(cat.byId.get(w.cardmarket_id)) : null), lang: w.language, cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
+    return o && { o, sealed: w.kind === 'scelle', name: w.name, sub: [w.set_name, w.card_number].filter(Boolean).join(' · '), img: w.image_url ?? (w.kind === 'scelle' ? sealedImg(cat.byId.get(w.cardmarket_id)) : null), lang: w.language, cm: w.kind === 'scelle' ? w.cardmarket_id : cmOf(w.tcgdex_id, w.variant) };
   }).filter(Boolean);
   const seen = new Set();
   const ownedRows = owned.map((i) => {
@@ -2415,12 +2415,12 @@ async function viewOpportunities() {
     const o = i.category === 'scelle' ? (i.cardmarket_id ? sealedOpportunity(cat.byId.get(i.cardmarket_id)) : null)
       : i.category === 'carte' && i.cardmarket_id ? cmOpp(i)
       : i.category === 'carte' && i.tcgdex_id && cards.has(i.tcgdex_id) ? cardOpp(i.tcgdex_id, i.variant) : null;
-    return o && { o, name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? sealedImg(cat.byId.get(i.cardmarket_id)) : null), href: `#/item/${i.id}`, lang: i.language,
+    return o && { o, sealed: i.category === 'scelle', name: i.name, sub: [CATEGORIES[i.category], i.set_name, i.card_number].filter(Boolean).join(' · '), img: i.image_url ?? (i.category === 'scelle' ? sealedImg(cat.byId.get(i.cardmarket_id)) : null), href: `#/item/${i.id}`, lang: i.language,
       cm: i.category === 'scelle' || i.cardmarket_id ? i.cardmarket_id : cmOf(i.tcgdex_id, i.variant) };
   }).filter(Boolean);
   const catRows = cat.products.filter((p) => p.price >= OPP.sealedMin).map((p) => {
     const o = sealedOpportunity(p);
-    return o && { o, kind: 'Scellé', img: sealedImg(p), name: p.fr, sub: [sealedType(p), p.set, ownedSealed.has(p.id) ? 'tu en possèdes' : null].filter(Boolean).join(' · '), cm: p.id };
+    return o && { o, kind: 'Scellé', sealed: true, img: sealedImg(p), name: p.fr, sub: [sealedType(p), p.set, ownedSealed.has(p.id) ? 'tu en possèdes' : null].filter(Boolean).join(' · '), cm: p.id };
   }).filter(Boolean);
   // Catalogue cartes : calculé chaque matin sur tout le guide Cardmarket (scripts/build-card-deals.js)
   const LANGS = { en: 'EN', ja: 'JP' };
@@ -2435,7 +2435,7 @@ async function viewOpportunities() {
   [wishRows, ownedRows, catRows, cardRows].forEach((r) => r.sort(byDrop));
 
   const pct = (d) => `−${Math.round(d * 100)} %`;
-  const row = (r) => `<li class="ttile">
+  const row = (r) => `<li class="ttile${r.sealed ? ' sealed' : ''}">
       <a class="timg" href="${r.href ?? (r.cm ? cardmarketUrl(r.cm, r.lang) : '#')}"${r.href ? '' : ' target="_blank" rel="noopener"'}>
         ${r.img?.logo ? (() => { const [first, ...rest] = String(r.img.logo).split(' ').filter(Boolean);
             return `<img class="thumb logoimg" loading="lazy" referrerpolicy="no-referrer" alt="" onerror="tileImgFail(this)" data-name="${esc(r.name)}" data-alt="${esc(rest.map(imgUrl).join(' '))}" src="${esc(imgUrl(first))}">`; })()

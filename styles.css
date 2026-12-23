@@ -370,3 +370,5 @@ details.fold { margin-bottom: 8px; }
 .opptiles button.tile[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--surface)); }
 .opptiles .sub { font-size: .75rem; color: var(--ink-2); }
 .oppbody h2 .small { font-weight: 400; }
+.ttile.sealed img.thumb:not(.logoimg) { background: #fff; }
+.list.grid li.sealed img.thumb { background: #fff; }
