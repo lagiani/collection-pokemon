@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 110;
+const APP_VERSION = 111;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1020,10 +1020,14 @@ function itemGrid(items) {
 async function hydrateThumbs() {
   const cms = app.querySelectorAll('[data-cm]');
   if (cms.length) {
-    const cat = await getSealedCatalog().catch(() => null);
+    const [cat, logos] = await Promise.all([getSealedCatalog().catch(() => null), getSetLogos().catch(() => ({}))]);
     for (const el of cms) {
-      const img = cat?.byId.get(Number(el.dataset.cm))?.img;
-      if (img && el.isConnected) el.outerHTML = `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(img)}">`;
+      const p = cat?.byId.get(Number(el.dataset.cm));
+      const logo = String((p?.setId && logos[p.setId]) ?? '').split(' ').filter(Boolean).map(imgUrl);
+      if (!el.isConnected) continue;
+      if (p?.img) el.outerHTML = `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" alt="" onerror="tileImgFail(this)" data-name="${esc(p.fr)}" data-alt="${esc(logo.join(' '))}" src="${esc(imgUrl(p.img))}">`;
+      // Sans photo : logo de l'extension (vignettes seulement)
+      else if (logo.length && el.matches('span.thumb')) el.outerHTML = `<span class="thumb logo"><img loading="lazy" referrerpolicy="no-referrer" alt="" onerror="tileImgFail(this)" data-name="${esc(p.fr)}" data-alt="${esc(logo.slice(1).join(' '))}" src="${esc(logo[0])}"></span>`;
     }
   }
   for (const el of app.querySelectorAll('[data-photo]')) {
@@ -2915,9 +2919,9 @@ async function viewWishlist() {
     // Groupes par extension (ordre d'ajout), avec retrait du groupe en un geste
     const groups = new Map();
     for (const r of rows) { const k = r.w.set_name || 'Sans extension'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
-    const tile = ({ w, price, hit }) => `<li class="ttile wish${hit ? ' hit' : ''}">
+    const tile = ({ w, price, hit }) => `<li class="ttile wish${w.kind === 'scelle' ? ' sealed' : ''}${hit ? ' hit' : ''}">
       <a class="timg" href="${w.cardmarket_id ? cardmarketUrl(w.cardmarket_id, w.language) : cardmarketSearchUrl(w.name)}" target="_blank" rel="noopener">
-        ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer"${cardAttr(w)} onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<span class="thumb"${cardAttr(w)}>${esc(w.name)}</span>`}
+        ${w.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer"${cardAttr(w)} onerror="thumbFail(this)" alt="" src="${esc(imgUrl(w.image_url))}">` : `<span class="thumb"${cardAttr(w)}${w.kind === 'scelle' && w.cardmarket_id ? ` data-cm="${Number(w.cardmarket_id)}"` : ''}>${esc(w.name)}</span>`}
         ${hit ? '<span class="badge hitb">au prix cible</span>' : ''}</a>
       <div class="tname">${flag(w.language)} ${esc(w.name)}</div>
       <div class="tsub">${esc([w.set_name, w.card_number, w.variant && w.variant !== 'normal' ? VARIANTS[w.variant] ?? w.variant : null].filter(Boolean).join(' · '))}</div>
@@ -2929,9 +2933,9 @@ async function viewWishlist() {
     const cost = (rs) => ({ sum: rs.reduce((s, r) => s + (r.price ?? 0), 0), none: rs.filter((r) => r.price == null).length, n: rs.length });
     const costTxt = ({ sum, none, n }) => (none === n ? 'sans prix' : `≈ ${eur(sum)}${none ? ` <span class="muted small">+ ${none} sans prix</span>` : ''}`);
     const all = cost(rows);
-    list.innerHTML = `<div class="card wishcost"><div class="label muted small">Tout acheter coûterait</div><div class="val">${costTxt(all)}</div>
-        <div class="muted small">${wishes.length} souhait${wishes.length > 1 ? 's' : ''} · prix Cardmarket du jour, un exemplaire chacun</div></div>
-      ${wishes.length > 1 ? `<p class="wishbar"><span class="muted small">${wishes.length} souhaits</span><button class="link small" type="button" data-removeall="1">Tout retirer</button></p>` : ''}
+    list.innerHTML = `<p class="wishbar wishcost"><span><span class="muted small">Tout acheter :</span> <strong>${costTxt(all)}</strong>
+        <span class="muted small">· ${wishes.length} souhait${wishes.length > 1 ? 's' : ''}</span></span>
+        ${wishes.length > 1 ? '<button class="link small" type="button" data-removeall="1">Tout retirer</button>' : ''}</p>
       ${[...groups].map(([k, rs]) => `<div class="wgroup"><h3>${esc(k)} <span class="muted small">(${rs.length}) · ${costTxt(cost(rs))}</span>${rs.length > 1 ? ` <button class="link small" type="button" data-removeset="${esc(k)}">Retirer ce set</button>` : ''}</h3>
         <ul class="tgrid">${rs.map(tile).join('')}</ul></div>`).join('')}
       <p class="muted small">Prix Cardmarket du jour, toutes langues confondues : moyenne des ventes 30 jours pour les cartes, prix moyen de vente pour le scellé.</p>`;

@@ -425,6 +425,15 @@ details.astile:not([open]) { display: none; }
 .sacts { display: flex; justify-content: space-between; gap: 10px; padding: 2px 4px 10px; font-size: .85rem; }
 .sacts a { text-decoration: none; }
 .sacts .wishbtn { color: var(--ink-2); padding: 0; }
-/* Souhaits : coût total */
-.wishcost { margin-bottom: 10px; }
-.wishcost .val { font-size: 1.5rem; font-weight: 800; margin: 2px 0; }
+/* Souhaits : coût total sur une ligne, tuiles en grille serrée (3 par rangée) */
+.wishcost { justify-content: space-between; }
+.wishcost strong { font-size: 1rem; }
+.wgroup .tgrid { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.wgroup .ttile { padding: 4px; gap: 2px; }
+.wgroup .ttile .tname { font-size: .72rem; }
+.wgroup .ttile .tsub { font-size: .64rem; -webkit-line-clamp: 1; }
+.wgroup .ttile .tprice { font-size: .74rem; }
+.wgroup .ttile .tprice .tsub { display: block; }
+.wgroup .ttile .small { font-size: .66rem; }
+.wgroup .ttile .badge { font-size: .6rem; padding: 1px 5px; top: 4px; left: 4px; }
+.wgroup h3 { font-size: .95rem; margin-top: 14px; }
