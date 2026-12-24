@@ -439,3 +439,11 @@ details.astile:not([open]) { display: none; }
 .wgroup h3 { font-size: .95rem; margin-top: 14px; }
 /* Catalogue : plus-value sur les tuiles */
 .list.grid .gain { display: block; font-size: .68rem; font-weight: 600; line-height: 1.2; }
+
+/* Page Données : rubriques repliables, fermées par défaut */
+details.datasec { margin: 14px 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); padding-bottom: 10px; }
+details.datasec > summary { cursor: pointer; list-style: none; font-size: 1.25rem; font-weight: 700; display: flex; justify-content: space-between; align-items: center; padding: 6px 0; }
+details.datasec > summary::-webkit-details-marker { display: none; }
+details.datasec > summary::after { content: '▾'; font-size: 1rem; opacity: .6; transition: transform .2s; }
+details.datasec[open] > summary::after { transform: rotate(180deg); }
+details.datasec[open] > summary { margin-bottom: 8px; }

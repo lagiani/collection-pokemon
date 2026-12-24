@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 115;
+const APP_VERSION = 116;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -3148,15 +3148,15 @@ function download(name, content, type) {
 
 async function viewData() {
   app.innerHTML = `
-    <h2>Importer une liste</h2>
+    <details class="datasec"><summary>Importer une liste</summary>
     <div class="card stack">
       <p class="small">Fichier CSV (séparateur « ; » ou « , ») avec une ligne d'en-tête. Colonnes reconnues :</p>
       <p class="small muted">${CSV_COLUMNS.join(' ; ')}</p>
       <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle. « tcgplayer_id » (gradée PSA anglaise ou japonaise) active le prix PSA automatique. « image » : adresse https d'une image, si l'image officielle manque. « ajustement » : % appliqué au prix automatique. « frais » : frais d'achat de toute la ligne. « date_vente », « prix_vente » (unitaire), « frais_vente » : pour un objet vendu.</p>
       <input type="file" id="csv" accept=".csv,text/csv,text/plain">
       <div id="importlog" class="small"></div>
-    </div>
-    <h2>Prix d'achat manquants</h2>
+    </div></details>
+    <details class="datasec"><summary>Prix d'achat manquants</summary>
     <div class="card stack">
       <p class="small" style="margin:0">1. Télécharge la liste des objets sans prix d'achat, et ouvre-la dans Excel (ou imprime-la).<br>
         2. Remplis les colonnes « prix_achat_unitaire », et si tu les as « date_achat » (JJ/MM/AAAA) et « frais ». Ne touche pas à la colonne « id ».<br>
@@ -3165,22 +3165,22 @@ async function viewData() {
       <label class="small" for="ppfile">Renvoyer la liste complétée</label>
       <input type="file" id="ppfile" accept=".csv,text/csv,text/plain">
       <div id="pplog" class="small"></div>
-    </div>
-    <h2>Exporter</h2>
+    </div></details>
+    <details class="datasec"><summary>Exporter</summary>
     <div class="stack">
       <button class="secondary" id="assur">Inventaire pour l'assurance (PDF)</button>
       <button class="secondary" id="expcsv">Catalogue avec valeurs actuelles (CSV)</button>
       <button class="secondary" id="expjson">Sauvegarde complète avec l'historique (JSON)</button>
       <button class="secondary" id="tpl">Modèle d'import vide (CSV)</button>
-    </div>
-    <h2>Restaurer une sauvegarde</h2>
+    </div></details>
+    <details class="datasec"><summary>Restaurer une sauvegarde</summary>
     <form id="restore" class="card stack">
       <p class="small muted" style="margin:0">Fichier de sauvegarde automatique (.zip téléchargé depuis GitHub, ou .pkbk), y compris celui des photos, ou sauvegarde JSON exportée ci-dessus. Ce qui manque est recréé (éléments avec leur historique, photos) ; ce qui existe déjà n'est pas modifié.</p>
       <input type="file" id="bkfile" accept=".zip,.pkbk,.json,application/zip,application/json" required>
       <input type="password" id="bkpass" autocomplete="off" placeholder="Mot de passe (sauvegarde automatique)">
       <button class="secondary" type="submit">Restaurer</button>
       <div id="restorelog" class="small"></div>
-    </form>
+    </form></details>
     <h2>Compte</h2>
     <p class="muted small">Connecté : ${esc(user.email)}</p>
     <p class="muted small">Version de l'appli : ${APP_VERSION}</p>`;
