@@ -4,7 +4,9 @@
 // - Liste de souhaits : un souhait qui passe à son prix cible ou en dessous. La colonne wishlist.notified
 //   (bloc 10 du schéma) évite de le répéter chaque jour ; elle repasse à faux si le prix remonte.
 // - Prix Cardmarket suspects écartés par le relevé (update-prices.js, fichier prix-suspects.json).
-// - Le 1er du mois : cartes gradées dont la valeur, saisie à la main, a plus de 3 mois (ou sans valeur).
+// - Le 1er du mois : cartes gradées dont la valeur, saisie à la main, a plus de 3 mois (ou sans valeur),
+//   et un résumé mensuel séparé : valeur de la collection, variation due aux prix sur 30 jours, plus forte hausse et baisse.
+// Journaux publics (dépôt public) : jamais de nom ni de montant, seulement des nombres de lignes.
 // Le nom du « sujet » ntfy sert de mot de passe : il vient du secret GitHub NTFY_TOPIC, jamais du dépôt public.
 
 import fs from 'node:fs';
@@ -113,26 +115,59 @@ if (today.endsWith('-01') || process.env.GRADEES === '1') {
   console.log(`Gradées à réévaluer : ${old.length}.`);
 }
 
-// 4. Envoi : une seule notification par jour, seulement s'il y a quelque chose à dire
-if (!lines.length) {
+// 4. Le 1er du mois (ou RESUME=1) : résumé mensuel, envoyé dans sa propre notification
+const monthly = [];
+if (today.endsWith('-01') || process.env.RESUME === '1') {
+  const owned = items.filter((i) => !i.sold_date);
+  const last = new Map();
+  const pick = (b, h) => !b || h.date > b.date || (h.date === b.date && (h.source === 'manuel' || b.source !== 'manuel'));
+  for (const h of hist) if (h.date <= today && pick(last.get(h.item_id), h)) last.set(h.item_id, h);
+  const unitNow = (i) => { const h = last.get(i.id); return h ? (h.source === 'manuel' ? Number(h.value) : round2(Number(h.value) * (1 + (Number(i.price_adjust) || 0) / 100))) : null; };
+  const total = owned.reduce((s, i) => s + (unitNow(i) ?? 0) * i.quantity, 0);
+  const { ref, moves } = movesAt(owned, hist, today, 30);
+  const fr = (d) => d.split('-').reverse().join('/');
+  monthly.push(`💰 Valeur de la collection : ${eur(round2(total))}`);
+  if (moves?.length) {
+    const net = moves.reduce((s, m) => s + m.delta, 0);
+    const base = moves.reduce((s, m) => s + m.before * m.i.quantity, 0);
+    monthly.push(`${net >= 0 ? '📈' : '📉'} Depuis le ${fr(ref)} : ${net >= 0 ? '+' : ''}${eur(round2(net))} (${pct(base ? (net / base) * 100 : 0)} sur ${moves.length} élément(s) dont le prix a bougé)`);
+    const up = moves.filter((m) => m.delta > 0).sort((a, b) => b.delta - a.delta)[0];
+    const down = moves.filter((m) => m.delta < 0).sort((a, b) => a.delta - b.delta)[0];
+    if (up) monthly.push(`🔼 Plus forte hausse : ${up.i.name} (${up.i.language ?? 'FR'}), +${eur(round2(up.delta))} (${pct(up.pct)})`);
+    if (down) monthly.push(`🔽 Plus forte baisse : ${down.i.name} (${down.i.language ?? 'FR'}), ${eur(round2(down.delta))} (${pct(down.pct)})`);
+  } else monthly.push('Pas encore 30 jours d\'historique comparable pour la variation.');
+  console.log(`Résumé mensuel : ${monthly.length} ligne(s).`);
+}
+
+// 5. Envoi : nouveautés du jour (seulement s'il y en a), et résumé mensuel à part
+const send = async (title, message, tag) => {
+  // Publication JSON (accepte les accents, contrairement aux en-têtes HTTP)
+  const res = await fetchRetry(SERVER, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic: TOPIC, title, message, click: APP_URL, tags: [tag] }),
+  });
+  if (!res.ok) {
+    console.error(`ntfy : ${res.status} ${await res.text()}`);
+    process.exit(1);
+  }
+};
+if (!lines.length && !monthly.length) {
   console.log('Rien à notifier aujourd\'hui.');
   process.exit(0);
 }
-const MAX = 12;
-const message = lines.slice(0, MAX).join('\n') + (lines.length > MAX ? `\n… et ${lines.length - MAX} autre(s) dans l'application` : '');
-const title = `Collection Pokémon : ${lines.length} nouveauté${lines.length > 1 ? 's' : ''}`;
 if (DRY) {
-  console.log(`[essai, rien envoyé] ${lines.length} ligne(s) (contenu non affiché : journaux publics)`);
+  console.log(`[essai, rien envoyé] ${lines.length} ligne(s) du jour, ${monthly.length} ligne(s) de résumé (contenu non affiché : journaux publics)`);
   process.exit(0);
 }
-// Publication JSON (accepte les accents, contrairement aux en-têtes HTTP)
-const res = await fetchRetry(SERVER, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ topic: TOPIC, title, message, click: APP_URL, tags: ['chart_with_upwards_trend'] }),
-});
-if (!res.ok) {
-  console.error(`ntfy : ${res.status} ${await res.text()}`);
-  process.exit(1);
+if (monthly.length) {
+  const month = new Date(Date.now() - 2 * 864e5).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  await send(`Collection Pokémon : bilan de ${month}`, monthly.join('\n'), 'calendar');
+  console.log(`Résumé mensuel envoyé (${monthly.length} ligne(s)).`);
 }
-console.log(`Notification envoyée (${lines.length} ligne(s)).`);
+if (lines.length) {
+  const MAX = 12;
+  const message = lines.slice(0, MAX).join('\n') + (lines.length > MAX ? `\n… et ${lines.length - MAX} autre(s) dans l'application` : '');
+  await send(`Collection Pokémon : ${lines.length} nouveauté${lines.length > 1 ? 's' : ''}`, message, 'chart_with_upwards_trend');
+  console.log(`Notification envoyée (${lines.length} ligne(s)).`);
+}

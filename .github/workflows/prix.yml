@@ -72,6 +72,8 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           # Gradées à réévaluer : le 1er du mois, et à chaque lancement manuel
           GRADEES: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+          # Résumé mensuel : le 1er du mois, et à chaque lancement manuel
+          RESUME: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
 
       # Sauvegarde chiffrée de la collection (secret BACKUP_PASSWORD), gardée 90 jours
       # dans les « artifacts » du relevé. Sans le secret, l'étape ne fait rien.
