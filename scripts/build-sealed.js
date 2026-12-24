@@ -109,7 +109,8 @@ export function pastPrices(days = 30) {
 const TP_STOP = new Set(['pokemon', 'the', 'of', 'and', 'tcg', 'card', 'cards', 'sealed', 'set', 'pack', 'xy', 'bw', 'hgss', 'dp']);
 // Produits que l'appariement par le nom ne relie pas : id Cardmarket -> id TCGplayer, vérifiés à la main
 const TP_MANUAL = { 905506: 190360 /* General Mills 2018 Sun & Moon */,
-  720978: 520353 /* Evolving Powers Premium Collection (Target Exclusive) */, 568812: 565344 /* Towering Perfection = S7D Skyscraping Perfection, display japonais */ };
+  720978: 520353 /* Evolving Powers Premium Collection (Target Exclusive) */, 568812: 565344 /* Towering Perfection = S7D Skyscraping Perfection, display japonais */,
+  719694: 504467 /* 151 Booster (ambigu avec « Code Card - 151 Booster Pack ») */ };
 // Produits absents de TCGplayer : photo prise sur leur fiche Cardmarket, rangée dans data/img/scelle/<id>.jpg
 const LOCAL_IMG = new Set([287086 /* Platinum Poster Pack */, 829963 /* Adventure Collection Gift Box: Blastoise */]);
 function words(s) {
