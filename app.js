@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 111;
+const APP_VERSION = 112;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -2897,10 +2897,10 @@ async function showWishSummary() {
 }
 
 async function viewWishlist() {
-  app.innerHTML = `<h2>Liste de souhaits</h2><div id="wishes">${skeleton('list')}</div>
-    <h2>Ajouter un souhait</h2>
+  app.innerHTML = `<h2>Ajouter un souhait</h2>
     <div class="seg" id="wcat"><button data-k="carte" aria-pressed="true">Carte</button><button data-k="scelle" aria-pressed="false">Scellé</button></div>
-    <div id="wadd"></div>`;
+    <div id="wadd"></div>
+    <h2>Liste de souhaits</h2><div id="wishes">${skeleton('list')}</div>`;
   let wishes;
   try { wishes = await loadWishes(); } catch (e) {
     document.getElementById('wishes').innerHTML = `<div class="notice">${WISH_TABLE_MISSING.test(e.message ?? '')
