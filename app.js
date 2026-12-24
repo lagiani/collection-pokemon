@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 113;
+const APP_VERSION = 114;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1020,7 +1020,7 @@ function itemGrid(items, note = null) {
       ${i.quantity > 1 ? `<span class="qty">×${i.quantity}</span>` : ''}
       <span class="name">${flag(i.language)} ${esc(i.name)}</span>
       <span class="price">${isSold(i) ? `${eur(proceedsOf(i))} <span class="sub">vendu</span>` : isOpened(i) ? `<span class="sub">ouvert</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
-      ${note ? `<span class="gain ${(gainOf(i)?.eur ?? 0) >= 0 ? 'up' : 'down'}${gainOf(i) ? '' : ' muted'}">${esc(note(i))}</span>` : ''}
+      ${note ? `<span class="gain ${note.colored ? ((gainOf(i)?.eur ?? 0) >= 0 ? 'up' : 'down') + (gainOf(i) ? '' : ' muted') : 'muted'}">${esc(note(i))}</span>` : ''}
     </a></li>`).join('')}</ul>`;
 }
 
@@ -1356,9 +1356,13 @@ async function viewCatalogue(filter) {
       pvpct: (a, b) => cmpNum(gainOf(b)?.pct ?? -Infinity, gainOf(a)?.pct ?? -Infinity) || val(b) - val(a),
       mv: (a, b) => cmpNum(gainOf(a)?.eur ?? Infinity, gainOf(b)?.eur ?? Infinity) || val(b) - val(a),
     };
-    list = [...list].sort(sorters[catState.sort] ?? sorters.valeur);
+    // Doublons, tri par défaut : ce que la revente des exemplaires en trop rapporterait
+    const dupVal = (i) => { const d = dup.byId.get(i.id); return d?.unit != null ? d.extra * d.unit : -1; };
+    list = [...list].sort(catState.cat === 'doublons' && catState.sort === 'valeur' ? (a, b) => dupVal(b) - dupVal(a) || a.name.localeCompare(b.name, 'fr') : sorters[catState.sort] ?? sorters.valeur);
+    const dupNote = (i) => { const d = dup.byId.get(i.id); return d ? `${d.qty} au total · ${d.extra} en trop${d.unit != null ? ` ≈ ${eur(d.extra * d.unit)}` : ''}${d.lines > 1 ? ` (${d.lines} lignes)` : ''}` : ''; };
     const gainSort = ['pv', 'pvpct', 'mv'].includes(catState.sort);
     const gainNote = (i) => { const g = gainOf(i); return g ? `${g.eur >= 0 ? '+' : ''}${eur(g.eur)} (${g.pct >= 0 ? '+' : ''}${g.pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} %)` : 'prix d\'achat non saisi'; };
+    gainNote.colored = true;
     const sum = list.reduce((s, i) => s + Math.max(val(i), 0), 0);
     const lines = `${list.length} ligne${list.length > 1 ? 's' : ''}`;
     document.getElementById('count').textContent = catState.cat === 'doublons'
@@ -1371,7 +1375,7 @@ async function viewCatalogue(filter) {
             return `${lines} · coût ${eur(c)} · cartes tirées ${eur(v)} · bilan ${v - c >= 0 ? '+' : ''}${eur(v - c)}`;
           })()
           : `${lines} · ${eur(sum)}`;
-    document.getElementById('results').innerHTML = list.length ? (catState.view === 'grille' ? itemGrid(list, gainSort ? gainNote : null) : itemList(list, gainSort ? gainNote : null)) : '<p class="muted">Aucun élément.</p>';
+    document.getElementById('results').innerHTML = list.length ? (catState.view === 'grille' ? itemGrid(list, gainSort ? gainNote : catState.cat === 'doublons' ? dupNote : null) : itemList(list, gainSort ? gainNote : catState.cat === 'doublons' ? dupNote : null)) : '<p class="muted">Aucun élément.</p>';
     if (gainSort) {
       const n = list.filter((i) => gainOf(i)).length;
       document.getElementById('count').textContent += ` · plus-value calculée sur ${n} ligne${n > 1 ? 's' : ''} avec prix d'achat`;
@@ -1856,7 +1860,7 @@ function duplicates(items) {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(i);
   }
-  const res = { ids: new Set(), groups: 0, extra: 0, extraValue: 0 };
+  const res = { ids: new Set(), groups: 0, extra: 0, extraValue: 0, byId: new Map() };
   for (const g of groups.values()) {
     const qty = g.reduce((s, i) => s + i.quantity, 0);
     if (qty < 2) continue;
@@ -1864,7 +1868,8 @@ function duplicates(items) {
     res.extra += qty - 1;
     const unit = g.find((i) => i.current)?.current.value;
     if (unit != null) res.extraValue += (qty - 1) * Number(unit);
-    g.forEach((i) => res.ids.add(i.id));
+    const info = { qty, extra: qty - 1, unit: unit != null ? Number(unit) : null, lines: g.length };
+    g.forEach((i) => { res.ids.add(i.id); res.byId.set(i.id, info); });
   }
   return res;
 }
