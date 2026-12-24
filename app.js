@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 114;
+const APP_VERSION = 115;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -3156,6 +3156,16 @@ async function viewData() {
       <input type="file" id="csv" accept=".csv,text/csv,text/plain">
       <div id="importlog" class="small"></div>
     </div>
+    <h2>Prix d'achat manquants</h2>
+    <div class="card stack">
+      <p class="small" style="margin:0">1. Télécharge la liste des objets sans prix d'achat, et ouvre-la dans Excel (ou imprime-la).<br>
+        2. Remplis les colonnes « prix_achat_unitaire », et si tu les as « date_achat » (JJ/MM/AAAA) et « frais ». Ne touche pas à la colonne « id ».<br>
+        3. Enregistre en CSV, puis renvoie le fichier ici : seuls les prix remplis sont enregistrés.</p>
+      <button class="secondary" id="expnopp">Liste des objets sans prix d'achat (Excel, CSV)</button>
+      <label class="small" for="ppfile">Renvoyer la liste complétée</label>
+      <input type="file" id="ppfile" accept=".csv,text/csv,text/plain">
+      <div id="pplog" class="small"></div>
+    </div>
     <h2>Exporter</h2>
     <div class="stack">
       <button class="secondary" id="assur">Inventaire pour l'assurance (PDF)</button>
@@ -3176,6 +3186,59 @@ async function viewData() {
     <p class="muted small">Version de l'appli : ${APP_VERSION}</p>`;
 
   document.getElementById('assur').addEventListener('click', () => { location.hash = '#/assurance'; });
+  // Liste à compléter : objets détenus sans prix d'achat, les plus précieux d'abord (format Excel français : « ; » et virgule décimale)
+  const frNum = (n) => (n == null ? '' : String(Math.round(Number(n) * 100) / 100).replace('.', ','));
+  document.getElementById('expnopp').addEventListener('click', async () => {
+    const items = (await loadItems(true)).filter((i) => !isOut(i) && i.purchase_price == null)
+      .sort((a, b) => Object.keys(CATEGORIES).indexOf(a.category) - Object.keys(CATEGORIES).indexOf(b.category) || (b.current?.value ?? 0) - (a.current?.value ?? 0));
+    if (!items.length) return toast('Tous tes objets ont un prix d\'achat.');
+    const lines = [['id', 'categorie', 'nom', 'details', 'langue', 'quantite', 'valeur_unitaire', 'prix_achat_unitaire', 'date_achat', 'frais'].join(';')];
+    for (const i of items) lines.push([i.id, CATEGORIES[i.category], i.name, describe(i), i.language ?? 'FR', i.quantity, frNum(i.current?.value), '', i.purchase_date ? i.purchase_date.split('-').reverse().join('/') : '', frNum(i.purchase_fees)].map(csvCell).join(';'));
+    download(`prix-achat-a-completer-${today()}.csv`, '\ufeff' + lines.join('\r\n'), 'text/csv');
+    toast(`${items.length} objet${items.length > 1 ? 's' : ''} sans prix d'achat`);
+  });
+  // Retour de la liste : met à jour prix, date et frais des lignes remplies, par identifiant
+  document.getElementById('ppfile').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const log = document.getElementById('pplog');
+    const rows = parseCSV((await file.text()).replace(/^\ufeff/, ''));
+    const known = new Map((await loadItems(true)).map((i) => [String(i.id), i]));
+    const toDate = (v) => {
+      const s = String(v ?? '').trim();
+      if (!s) return null;
+      let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+      if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+      m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
+      if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+      throw new Error(`date illisible « ${s} »`);
+    };
+    const updates = [], errors = [];
+    for (const [n, r] of rows.entries()) {
+      if (!r.id || !String(r.prix_achat_unitaire ?? '').trim()) continue;
+      const it = known.get(r.id);
+      try {
+        if (!it) throw new Error('objet introuvable (supprimé ?)');
+        const price = num(String(r.prix_achat_unitaire).replace(/[€\s]/g, ''));
+        if (price == null || isNaN(price) || price < 0) throw new Error(`prix illisible « ${r.prix_achat_unitaire} »`);
+        const patch = { purchase_price: price };
+        const d = toDate(r.date_achat); if (d) patch.purchase_date = d;
+        if (String(r.frais ?? '').trim()) { const f = num(String(r.frais).replace(/[€\s]/g, '')); if (f == null || isNaN(f) || f < 0) throw new Error(`frais illisibles « ${r.frais} »`); patch.purchase_fees = f; }
+        updates.push({ it, patch });
+      } catch (err) { errors.push(`Ligne ${n + 2} (${r.nom || r.id}) : ${err.message}`); }
+    }
+    if (!updates.length) { log.innerHTML = `<p>Aucun prix rempli dans ce fichier.</p>${errors.length ? `<p class="down">${errors.map(esc).join('<br>')}</p>` : ''}`; return; }
+    if (!confirm(`Enregistrer le prix d'achat de ${updates.length} objet${updates.length > 1 ? 's' : ''} ?${errors.length ? `\n${errors.length} ligne(s) ignorée(s) pour erreur.` : ''}`)) return;
+    let ok = 0;
+    for (const [n, { it, patch }] of updates.entries()) {
+      log.textContent = `Enregistrement ${n + 1}/${updates.length}…`;
+      const { error } = await sb.from('items').update(patch).eq('id', it.id);
+      if (error) errors.push(`${it.name} : ${error.message}`); else ok++;
+    }
+    invalidate();
+    log.innerHTML = `<p class="up">${ok} prix d'achat enregistré${ok > 1 ? 's' : ''}.</p>${errors.length ? `<p class="down">${errors.map(esc).join('<br>')}</p>` : ''}`;
+    e.target.value = '';
+  });
   document.getElementById('tpl').addEventListener('click', () =>
     download('modele-import.csv', '﻿' + CSV_COLUMNS.join(';') + '\n', 'text/csv'));
 
