@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 109;
+const APP_VERSION = 110;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -2925,8 +2925,14 @@ async function viewWishlist() {
       ${w.notes ? `<div class="tsub">${esc(maskText(w.notes))}</div>` : ''}
       <div class="small"><button class="link" data-target="${w.id}">Cible</button> · <button class="link" data-remove="${w.id}">Retirer</button></div>
     </li>`;
-    list.innerHTML = `${wishes.length > 1 ? `<p class="wishbar"><span class="muted small">${wishes.length} souhaits</span><button class="link small" type="button" data-removeall="1">Tout retirer</button></p>` : ''}
-      ${[...groups].map(([k, rs]) => `<div class="wgroup"><h3>${esc(k)} <span class="muted small">(${rs.length})</span>${rs.length > 1 ? ` <button class="link small" type="button" data-removeset="${esc(k)}">Retirer ce set</button>` : ''}</h3>
+    // Coût : somme des prix du jour (un exemplaire par souhait) ; les souhaits sans prix sont comptés à part
+    const cost = (rs) => ({ sum: rs.reduce((s, r) => s + (r.price ?? 0), 0), none: rs.filter((r) => r.price == null).length, n: rs.length });
+    const costTxt = ({ sum, none, n }) => (none === n ? 'sans prix' : `≈ ${eur(sum)}${none ? ` <span class="muted small">+ ${none} sans prix</span>` : ''}`);
+    const all = cost(rows);
+    list.innerHTML = `<div class="card wishcost"><div class="label muted small">Tout acheter coûterait</div><div class="val">${costTxt(all)}</div>
+        <div class="muted small">${wishes.length} souhait${wishes.length > 1 ? 's' : ''} · prix Cardmarket du jour, un exemplaire chacun</div></div>
+      ${wishes.length > 1 ? `<p class="wishbar"><span class="muted small">${wishes.length} souhaits</span><button class="link small" type="button" data-removeall="1">Tout retirer</button></p>` : ''}
+      ${[...groups].map(([k, rs]) => `<div class="wgroup"><h3>${esc(k)} <span class="muted small">(${rs.length}) · ${costTxt(cost(rs))}</span>${rs.length > 1 ? ` <button class="link small" type="button" data-removeset="${esc(k)}">Retirer ce set</button>` : ''}</h3>
         <ul class="tgrid">${rs.map(tile).join('')}</ul></div>`).join('')}
       <p class="muted small">Prix Cardmarket du jour, toutes langues confondues : moyenne des ventes 30 jours pour les cartes, prix moyen de vente pour le scellé.</p>`;
     hydrateThumbs();

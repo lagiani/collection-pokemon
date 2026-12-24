@@ -1,7 +1,7 @@
 // Service worker minimal : rend l'application installable et garde l'interface
 // disponible hors ligne (avec la bibliothèque Supabase chargée depuis esm.sh).
 // Les données (Supabase, TCGdex) ne sont jamais mises en cache ici : l'application garde sa propre copie.
-const CACHE = 'collection-v109';
+const CACHE = 'collection-v110';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'chart.js', 'prix.js', 'vendeurs.js', 'config.js', 'icon.svg', 'icon-192.png', 'icon-512.png', 'pokeball.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
