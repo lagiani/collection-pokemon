@@ -437,3 +437,5 @@ details.astile:not([open]) { display: none; }
 .wgroup .ttile .small { font-size: .66rem; }
 .wgroup .ttile .badge { font-size: .6rem; padding: 1px 5px; top: 4px; left: 4px; }
 .wgroup h3 { font-size: .95rem; margin-top: 14px; }
+/* Catalogue : plus-value sur les tuiles */
+.list.grid .gain { display: block; font-size: .68rem; font-weight: 600; line-height: 1.2; }

@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 112;
+const APP_VERSION = 113;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1004,7 +1004,15 @@ function holoEffect(el) {
 }
 
 // Catalogue en grille : photo, nom, valeur ; la tuile ouvre la fiche complète (même lien que la liste)
-function itemGrid(items) {
+const cmpNum = (x, y) => (x === y ? 0 : x - y);
+// Plus-value d'une ligne détenue : valeur actuelle − prix payé (frais compris), en € et en %
+function gainOf(i) {
+  const cost = costOf(i);
+  if (isSold(i) || isOpened(i) || !i.current || cost == null || cost <= 0) return null;
+  const e = i.current.value * i.quantity - cost;
+  return { eur: e, pct: (e / cost) * 100 };
+}
+function itemGrid(items, note = null) {
   return `<ul class="list grid">${items.map((i) => `
     <li${i.category === 'scelle' ? ' class="sealed"' : ''}><a href="#/item/${i.id}" title="${esc(`${i.name} · ${describe(i)}`)}">
       ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}"${cardAttr(i)} onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
@@ -1012,6 +1020,7 @@ function itemGrid(items) {
       ${i.quantity > 1 ? `<span class="qty">×${i.quantity}</span>` : ''}
       <span class="name">${flag(i.language)} ${esc(i.name)}</span>
       <span class="price">${isSold(i) ? `${eur(proceedsOf(i))} <span class="sub">vendu</span>` : isOpened(i) ? `<span class="sub">ouvert</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
+      ${note ? `<span class="gain ${(gainOf(i)?.eur ?? 0) >= 0 ? 'up' : 'down'}${gainOf(i) ? '' : ' muted'}">${esc(note(i))}</span>` : ''}
     </a></li>`).join('')}</ul>`;
 }
 
@@ -1292,6 +1301,9 @@ async function viewCatalogue(filter) {
       <option value="nom">Nom</option>
       <option value="recent">Ajouts récents</option>
       <option value="extension">Extension</option>
+      <option value="pv">Plus-value (€)</option>
+      <option value="pvpct">Plus-value (%)</option>
+      <option value="mv">Moins-value (€)</option>
     </select>
     <div class="selrow"><p class="muted small" id="count"></p>${selToggle()}</div>
     <div class="seg viewseg" id="viewmode"><button data-v="grille" aria-pressed="${catState.view === 'grille'}">Grille</button><button data-v="liste" aria-pressed="${catState.view === 'liste'}">Liste</button></div>
@@ -1339,8 +1351,14 @@ async function viewCatalogue(filter) {
       nom: (a, b) => a.name.localeCompare(b.name, 'fr'),
       recent: (a, b) => b.created_at.localeCompare(a.created_at),
       extension: (a, b) => (a.set_name ?? '').localeCompare(b.set_name ?? '', 'fr') || (parseInt(a.card_number) || 0) - (parseInt(b.card_number) || 0),
+      // Plus/moins-value : seulement les objets avec prix d'achat et valeur ; les autres à la fin
+      pv: (a, b) => cmpNum(gainOf(b)?.eur ?? -Infinity, gainOf(a)?.eur ?? -Infinity) || val(b) - val(a),
+      pvpct: (a, b) => cmpNum(gainOf(b)?.pct ?? -Infinity, gainOf(a)?.pct ?? -Infinity) || val(b) - val(a),
+      mv: (a, b) => cmpNum(gainOf(a)?.eur ?? Infinity, gainOf(b)?.eur ?? Infinity) || val(b) - val(a),
     };
-    list = [...list].sort(sorters[catState.sort]);
+    list = [...list].sort(sorters[catState.sort] ?? sorters.valeur);
+    const gainSort = ['pv', 'pvpct', 'mv'].includes(catState.sort);
+    const gainNote = (i) => { const g = gainOf(i); return g ? `${g.eur >= 0 ? '+' : ''}${eur(g.eur)} (${g.pct >= 0 ? '+' : ''}${g.pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} %)` : 'prix d\'achat non saisi'; };
     const sum = list.reduce((s, i) => s + Math.max(val(i), 0), 0);
     const lines = `${list.length} ligne${list.length > 1 ? 's' : ''}`;
     document.getElementById('count').textContent = catState.cat === 'doublons'
@@ -1353,7 +1371,11 @@ async function viewCatalogue(filter) {
             return `${lines} · coût ${eur(c)} · cartes tirées ${eur(v)} · bilan ${v - c >= 0 ? '+' : ''}${eur(v - c)}`;
           })()
           : `${lines} · ${eur(sum)}`;
-    document.getElementById('results').innerHTML = list.length ? (catState.view === 'grille' ? itemGrid(list) : itemList(list)) : '<p class="muted">Aucun élément.</p>';
+    document.getElementById('results').innerHTML = list.length ? (catState.view === 'grille' ? itemGrid(list, gainSort ? gainNote : null) : itemList(list, gainSort ? gainNote : null)) : '<p class="muted">Aucun élément.</p>';
+    if (gainSort) {
+      const n = list.filter((i) => gainOf(i)).length;
+      document.getElementById('count').textContent += ` · plus-value calculée sur ${n} ligne${n > 1 ? 's' : ''} avec prix d'achat`;
+    }
     selectable(document.getElementById('results'), () => list);
     hydrateThumbs();
   };
