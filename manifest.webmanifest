@@ -1,6 +1,6 @@
 {
-  "name": "Ma collection Pokémon",
-  "short_name": "Collection",
+  "name": "Pokémon",
+  "short_name": "Pokémon",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
