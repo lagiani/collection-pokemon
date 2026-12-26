@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 117;
+const APP_VERSION = 118;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -649,7 +649,8 @@ async function viewDashboard() {
   cost += openedCost;
   const gain = costCovered - cost;
   const stale = items.filter((i) => i.current && staleNote(i)).sort((a, b) => (a.current?.date ?? '') .localeCompare(b.current?.date ?? ''));
-  const top = items.filter((i) => i.current).sort((a, b) => b.current.value * b.quantity - a.current.value * a.quantity).slice(0, 5);
+  // Top 5 à l'unité : un objet en double ne passe pas devant une pièce plus chère, et sa valeur s'affiche pour un exemplaire
+  const top = items.filter((i) => i.current).sort((a, b) => b.current.value - a.current.value).slice(0, 5).map((i) => ({ ...i, quantity: 1 }));
 
   app.innerHTML = `
     <section class="stack">
@@ -707,7 +708,7 @@ async function viewDashboard() {
     <h2 id="moves-title">Ce qui bouge</h2>
     <div class="seg" id="moves-range">${Object.keys(MOVE_RANGES).map((r) => `<button aria-pressed="${r === currentMove}">${r}</button>`).join('')}</div>
     <div id="moves">${skeleton('list')}</div>
-    <div id="topobj"><details class="card fold"><summary><strong>Top 5 objets</strong><span class="muted small">sur ${items.filter((i) => i.current).length}</span></summary>
+    <div id="topobj"><details class="card fold"><summary><strong>Top 5 objets</strong><span class="muted small">valeur unitaire · sur ${items.filter((i) => i.current).length}</span></summary>
     ${top.length ? itemList(top) : '<p class="muted">Ajoute des éléments pour commencer.</p>'}</details></div>
     <div id="setrank"></div>
     <div class="tiles opptiles" id="movetiles"></div>
