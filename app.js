@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 124;
+const APP_VERSION = 125;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -3215,8 +3215,7 @@ async function viewData() {
       <button class="secondary" type="submit">Restaurer</button>
       <div id="restorelog" class="small"></div>
     </form></details>
-    <h2>Compte</h2>
-    <div style="text-align:center">
+    <div style="text-align:center;margin-top:24px">
     <p class="muted small">Connecté : ${esc(user.email)}</p>
     <p class="small"><a href="#/motdepasse">Changer mon mot de passe</a></p>
     <p class="muted small">Version de l'appli : ${APP_VERSION}</p>
