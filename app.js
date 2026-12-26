@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 125;
+const APP_VERSION = 126;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -3228,8 +3228,8 @@ async function viewData() {
     const items = (await loadItems(true)).filter((i) => !isOut(i) && i.purchase_price == null)
       .sort((a, b) => Object.keys(CATEGORIES).indexOf(a.category) - Object.keys(CATEGORIES).indexOf(b.category) || (b.current?.value ?? 0) - (a.current?.value ?? 0));
     if (!items.length) return toast('Tous tes objets ont un prix d\'achat.');
-    const lines = [['id', 'categorie', 'nom', 'details', 'langue', 'quantite', 'valeur_unitaire', 'prix_achat_unitaire', 'date_achat', 'frais'].join(';')];
-    for (const i of items) lines.push([i.id, CATEGORIES[i.category], i.name, describe(i), i.language ?? 'FR', i.quantity, frNum(i.current?.value), '', i.purchase_date ? i.purchase_date.split('-').reverse().join('/') : '', frNum(i.purchase_fees)].map(csvCell).join(';'));
+    const lines = [['id', 'categorie', 'nom', 'details', 'langue', 'quantite', 'valeur_unitaire', 'prix_achat_unitaire', 'date_achat', 'frais', 'notes'].join(';')];
+    for (const i of items) lines.push([i.id, CATEGORIES[i.category], i.name, describe(i), i.language ?? 'FR', i.quantity, frNum(i.current?.value), '', i.purchase_date ? i.purchase_date.split('-').reverse().join('/') : '', frNum(i.purchase_fees), (i.notes ?? '').replace(/\s*\n\s*/g, ' · ')].map(csvCell).join(';'));
     download(`prix-achat-a-completer-${today()}.csv`, '\ufeff' + lines.join('\r\n'), 'text/csv');
     toast(`${items.length} objet${items.length > 1 ? 's' : ''} sans prix d'achat`);
   });
