@@ -1,14 +1,29 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <radialGradient id="r" cx="38%" cy="28%" r="75%"><stop offset="0" stop-color="#ff6b4a"/><stop offset=".55" stop-color="#e3350d"/><stop offset="1" stop-color="#a81f05"/></radialGradient>
-    <radialGradient id="w" cx="38%" cy="40%" r="80%"><stop offset="0" stop-color="#ffffff"/><stop offset=".7" stop-color="#e9e9ee"/><stop offset="1" stop-color="#c4c6cc"/></radialGradient>
-  </defs>
-  <circle cx="32" cy="32" r="30" fill="#24262b"/>
-  <path d="M5 32a27 27 0 0 1 54 0z" fill="url(#r)"/>
-  <path d="M5 32a27 27 0 0 0 54 0z" fill="url(#w)"/>
-  <rect x="4" y="29" width="56" height="6" fill="#24262b"/>
-  <circle cx="32" cy="32" r="10" fill="#24262b"/>
-  <circle cx="32" cy="32" r="6.5" fill="url(#w)"/>
-  <circle cx="32" cy="32" r="3.2" fill="none" stroke="#b9bcc3" stroke-width="1.2"/>
-  <ellipse cx="22" cy="15" rx="7" ry="3.5" fill="#fff" opacity=".35" transform="rotate(-30 22 15)"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="98 98 316 316"><defs>
+<radialGradient id="pbR" cx="36%" cy="22%" r="85%"><stop offset="0" stop-color="#ff8a6e"/><stop offset=".25" stop-color="#ff3b22"/><stop offset=".65" stop-color="#d4150b"/><stop offset="1" stop-color="#7a0806"/></radialGradient>
+<radialGradient id="pbW" cx="36%" cy="30%" r="90%"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#eef0f5"/><stop offset=".85" stop-color="#c9ccd6"/><stop offset="1" stop-color="#9a9eab"/></radialGradient>
+<linearGradient id="pbBand" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3c45"/><stop offset=".5" stop-color="#15161b"/><stop offset="1" stop-color="#2a2c33"/></linearGradient>
+<radialGradient id="pbBtn" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#ffffff"/><stop offset=".6" stop-color="#e8eaf0"/><stop offset="1" stop-color="#aeb2bd"/></radialGradient>
+<radialGradient id="pbShade" cx="50%" cy="50%" r="50%"><stop offset=".78" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".38"/></radialGradient>
+<linearGradient id="pbGloss" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<radialGradient id="pbDrop" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#000" stop-opacity=".45"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+<clipPath id="pbClip"><circle cx="256" cy="256" r="146"/></clipPath>
+</defs>
+
+<circle cx="256" cy="256" r="156" fill="#101116"/>
+<g clip-path="url(#pbClip)">
+  <rect x="100" y="100" width="312" height="156" fill="url(#pbR)"/>
+  <rect x="100" y="256" width="312" height="160" fill="url(#pbW)"/>
+  <circle cx="256" cy="256" r="146" fill="url(#pbShade)"/>
+  <rect x="100" y="240" width="312" height="32" fill="url(#pbBand)"/>
+  <path d="M120 300 A146 146 0 0 0 392 300 A150 120 0 0 1 120 300z" fill="#fff" opacity=".18"/>
+</g>
+<circle cx="256" cy="256" r="146" fill="none" stroke="#fff" stroke-opacity=".12" stroke-width="3"/>
+<circle cx="256" cy="256" r="54" fill="#101116"/>
+<circle cx="256" cy="256" r="44" fill="url(#pbBtn)"/>
+<circle cx="256" cy="256" r="26" fill="none" stroke="#9da1ad" stroke-width="4"/>
+<circle cx="256" cy="256" r="22" fill="url(#pbBtn)"/>
+<ellipse cx="244" cy="240" rx="16" ry="9" fill="#fff" opacity=".9" transform="rotate(-25 244 240)"/>
+<path d="M150 200 C160 145 215 116 270 118 C222 132 186 160 172 212 C166 228 146 224 150 200z" fill="url(#pbGloss)" opacity=".85"/>
+<circle cx="335" cy="160" r="9" fill="#fff" opacity=".75"/>
+<circle cx="352" cy="182" r="4" fill="#fff" opacity=".55"/>
 </svg>
