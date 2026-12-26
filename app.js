@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 116;
+const APP_VERSION = 117;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -135,6 +135,8 @@ if (SUPABASE_URL.startsWith('A_REMPLACER')) {
   app.innerHTML = '<div class="notice">Configuration manquante : renseigne SUPABASE_URL et SUPABASE_ANON_KEY dans <code>config.js</code>.</div>';
   throw new Error('config.js non renseigné');
 }
+// Lien « Mot de passe oublié » reçu par e-mail : à lire avant que Supabase ne nettoie l'adresse
+let recovering = /type=recovery/.test(location.hash);
 const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 let user = null;
 
@@ -507,6 +509,7 @@ const SK_ROUTE = { recherche: 'list', '': 'dash', catalogue: 'grid', item: 'item
 
 async function route(keepScroll = false) {
   if (!user) return viewLogin();
+  if (recovering && !user.offline) return viewNewPassword();
   const [name, arg] = location.hash.replace(/^#\/?/, '').split('/');
   // Page lente à venir : la forme de la page remplace l'ancienne si rien n'a changé après 150 ms
   const before = app.firstElementChild;
@@ -544,6 +547,7 @@ function viewLogin() {
       <div><label for="email">E-mail</label><input id="email" type="email" autocomplete="email" required></div>
       <div><label for="pw">Mot de passe</label><input id="pw" type="password" autocomplete="current-password" minlength="8" required></div>
       <button class="primary" type="submit">Se connecter</button>
+      <button class="secondary" type="button" id="forgot">Mot de passe oublié ?</button>
       <button class="secondary" type="button" id="signup">Créer mon compte (première fois)</button>
       <p class="muted small">Une fois ton compte créé, désactive les inscriptions dans Supabase (voir le guide d'installation).</p>
     </form>`;
@@ -554,11 +558,40 @@ function viewLogin() {
     const { error } = await sb.auth.signInWithPassword(creds());
     if (error) toast('Connexion impossible : ' + error.message);
   });
+  document.getElementById('forgot').addEventListener('click', async () => {
+    const email = form.email.value.trim();
+    if (!email || !form.email.checkValidity()) { form.email.focus(); return toast('Écris d\'abord ton e-mail, puis touche « Mot de passe oublié ? ».', 5000); }
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    if (error) return toast('Envoi impossible : ' + error.message, 6000);
+    toast('E-mail envoyé. Ouvre le lien reçu sur ce téléphone pour choisir un nouveau mot de passe.', 8000);
+  });
   document.getElementById('signup').addEventListener('click', async () => {
     if (!form.reportValidity()) return;
     const { data, error } = await sb.auth.signUp(creds());
     if (error) return toast('Création impossible : ' + error.message);
     if (!data.session) toast('Compte créé. Valide l\'e-mail reçu, puis connecte-toi.', 6000);
+  });
+}
+
+// Arrivée par le lien de l'e-mail : choix du nouveau mot de passe
+function viewNewPassword() {
+  app.innerHTML = `
+    <form id="newpw" class="card stack">
+      <h2>Nouveau mot de passe</h2>
+      <div><label for="pw1">Nouveau mot de passe (8 caractères minimum)</label><input id="pw1" type="password" autocomplete="new-password" minlength="8" required></div>
+      <div><label for="pw2">Répète-le</label><input id="pw2" type="password" autocomplete="new-password" minlength="8" required></div>
+      <button class="primary" type="submit">Enregistrer</button>
+    </form>`;
+  const form = document.getElementById('newpw');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (form.pw1.value !== form.pw2.value) return toast('Les deux mots de passe sont différents.');
+    const { error } = await sb.auth.updateUser({ password: form.pw1.value });
+    if (error) return toast('Changement impossible : ' + error.message, 6000);
+    recovering = false;
+    toast('Mot de passe changé. Pense à l\'enregistrer dans ton téléphone.', 6000);
+    location.hash = '#/';
+    route();
   });
 }
 
@@ -3659,6 +3692,7 @@ sb.auth.onAuthStateChange((_event, session) => {
     const snap = !navigator.onLine && readSnapshot();
     if (snap?.user) user = { id: snap.user, offline: true };
   }
+  if (_event === 'PASSWORD_RECOVERY') { recovering = true; setTimeout(route, 0); }
   if (was === user?.id && _event !== 'INITIAL_SESSION') return;
   invalidate();
   document.getElementById('nav').hidden = !user;
