@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 126;
+const APP_VERSION = 127;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -678,8 +678,8 @@ async function viewDashboard() {
         <div class="sub">&nbsp;</div></a>
       <a class="tile" href="#/acompleter">
         <div class="label">À compléter ›</div>
-        <div class="val">${todoCount(items)}</div>
-        <div class="sub">élément${todoCount(items) > 1 ? 's' : ''}</div></a>
+        <div class="val" id="todoval">${todoCount(items)}</div>
+        <div class="sub" id="todosub">élément${todoCount(items) > 1 ? 's' : ''}</div></a>
       <a class="tile" href="#/opportunites" id="opptile" title="Produits et cartes nettement sous leur prix habituel">
         <div class="label">Opportunités ›</div>
         <div class="val">…</div>
@@ -716,6 +716,11 @@ async function viewDashboard() {
     <details class="howto small muted"><summary>ⓘ D'où viennent les valeurs ?</summary><p>Valeurs : moyenne des ventes Cardmarket sur 30 jours via TCGdex pour les cartes, prix moyen de vente du guide de prix Cardmarket pour le scellé associé à un produit, avec ton ajustement éventuel (langue, état), prix médian des ventes PSA pour les gradées PSA liées à TCGplayer, valeur saisie à la main sinon.</p></details>
     <p class="lastrun small" id="lastrun">Dernier relevé des prix : …</p>`;
   hydrateThumbs();
+  // Compteur « À compléter » recalculé une fois le catalogue scellé connu (photos du catalogue)
+  getSealedCatalog().then(() => {
+    const v = document.getElementById('todoval'), n = todoCount(items);
+    if (v) { v.textContent = n; document.getElementById('todosub').textContent = `élément${n > 1 ? 's' : ''}`; }
+  }).catch(() => {});
   showAlerts(items);
   showTrend(items, total);
   showSetRank(items);
@@ -928,6 +933,8 @@ const MISSING = {
   achat: 'Sans prix d\'achat',
   image: 'Sans image',
 };
+// Scellé relié à Cardmarket : la photo vient du catalogue, sans être enregistrée sur la ligne
+const hasCatalogImage = (i) => i.category === 'scelle' && !!i.cardmarket_id && !!sealedCatalog?.byId.get(Number(i.cardmarket_id))?.img;
 function missingOf(i) {
   const m = [];
   const linked = (i.category === 'scelle' && i.cardmarket_id) || (i.category === 'carte' && (i.tcgdex_id || i.cardmarket_id)) || (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && i.tcgplayer_id);
@@ -936,13 +943,14 @@ function missingOf(i) {
   if (i.category === 'carte' && !i.tcgdex_id && !i.cardmarket_id) m.push(['lien', 'non reliée (ni TCGdex ni Cardmarket)']);
   if (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && !i.tcgplayer_id) m.push(['lien', 'PSA sans fiche TCGplayer']);
   if (i.purchase_price == null) m.push(['achat', 'sans prix d\'achat']);
-  if (!i.image_url && !i.photo_path) m.push(['image', 'sans image']);
+  if (!i.image_url && !i.photo_path && !hasCatalogImage(i)) m.push(['image', 'sans image']);
   return m;
 }
 let todoFilter = '';
 const todoCount = (items) => items.filter((i) => missingOf(i).length).length;
 async function viewTodo() {
-  const items = (await loadItems()).filter((i) => !isOut(i));
+  const [all] = await Promise.all([loadItems(), getSealedCatalog().catch(() => null)]);
+  const items = all.filter((i) => !isOut(i));
   app.innerHTML = `<h2>À compléter</h2><p class="muted small" style="margin-top:0">Ce qui manque à chaque élément : valeur, lien vers Cardmarket ou TCGdex, prix d'achat, image.</p><div class="selrow"><span></span>${selToggle()}</div><div id="todo"></div>`;
   bindSelToggle();
   showTodo(items);
@@ -996,7 +1004,7 @@ function itemList(items, note = null) {
   return `<ul class="list">${items.map((i) => `
     <li><a href="#/item/${i.id}">
       ${i.image_url ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" data-photo="${esc(i.photo_path ?? '')}"${cardAttr(i)} onerror="thumbFail(this)" alt="" src="${esc(imgUrl(i.image_url))}">`
-        : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}"${cardAttr(i)}>${CATEGORIES[i.category]}</span>`}
+        : `<span class="thumb" data-photo="${esc(i.photo_path ?? '')}"${cardAttr(i)}${i.category === 'scelle' && i.cardmarket_id && !i.photo_path ? ` data-cm="${Number(i.cardmarket_id)}"` : ''}>${CATEGORIES[i.category]}</span>`}
       <span><span class="name">${flag(i.language)} ${esc(i.name)}${i.quantity > 1 ? ` <span class="muted">×${i.quantity}</span>` : ''}</span><br>
         <span class="sub">${esc(describe(i))}</span>${note ? `<br><span class="sub stale">${esc(note(i))}</span>` : ''}</span>
       <span class="price">${isSold(i) ? `${eur(proceedsOf(i))}<br><span class="sub">vendu</span>` : isOpened(i) ? `${costOf(i) != null ? eur(costOf(i)) : '—'}<br><span class="sub">ouvert</span>` : i.current ? eur(i.current.value * i.quantity) : '<span class="muted">—</span>'}</span>
