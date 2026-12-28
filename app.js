@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 127;
+const APP_VERSION = 128;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -315,6 +315,10 @@ const SET_LABELS = {
 };
 const setLabel = (n) => (n ? SET_LABELS[n] ?? n : n);
 const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// Recherche par mots : sans accents ni majuscules, tiret et apostrophe comptent comme des espaces
+// (« Pikachu ex » trouve « Pikachu-ex », et un espace en trop ne change rien)
+const searchNorm = (s) => norm(s).replace(/[-‐–'’]/g, ' ');
+const queryWords = (q) => searchNorm(q).split(/\s+/).filter(Boolean);
 let sealedCatalog = null;
 async function getSealedCatalog() {
   if (sealedCatalog) return sealedCatalog;
@@ -444,10 +448,10 @@ async function viewSearch() {
     const q = input.value.trim(), me = ++seq;
     searchQ = q;
     if (q.length < 2) { out.innerHTML = '<p class="muted small">Tape au moins 2 caractères.</p>'; return; }
-    const words = norm(q).split(/\s+/).filter(Boolean);
-    const mine = items.filter((i) => has(norm(`${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.product_type ?? ''} ${i.tcgdex_id ?? ''}`), words))
+    const words = queryWords(q);
+    const mine = items.filter((i) => has(searchNorm(`${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.product_type ?? ''} ${i.tcgdex_id ?? ''}`), words))
       .sort((a, b) => (b.current?.value ?? 0) * b.quantity - (a.current?.value ?? 0) * a.quantity);
-    const wish = wishes.filter((w) => has(norm(`${w.name} ${w.set_name ?? ''} ${w.card_number ?? ''}`), words));
+    const wish = wishes.filter((w) => has(searchNorm(`${w.name} ${w.set_name ?? ''} ${w.card_number ?? ''}`), words));
     const section = (title, n, body, more = '') => `<section class="gsec"><h3>${title} <span class="muted small">${n}</span></h3>${body}${more}</section>`;
     const head = () => `
       ${section('Ma collection', mine.length, mine.length ? itemList(mine.slice(0, 20)) : '<p class="muted small">Rien dans ta collection.</p>',
@@ -1379,14 +1383,14 @@ async function viewCatalogue(filter) {
   document.getElementById('subs').addEventListener('change', (e) => { catState.sub = e.target.value; render(); });
 
   const render = () => {
-    const q = catState.q.toLowerCase();
+    const q = queryWords(catState.q);
     const sub = SUBS[catState.cat] && catState.sub;
     const dup = duplicates(items);
     let list = items.filter((i) => (catState.cat === 'vendus' ? isSold(i) : catState.cat === 'ouverts' ? isOpened(i) : !isOut(i)) &&
       (!catState.cat || catState.cat === 'vendus' || catState.cat === 'ouverts' || (catState.cat === 'doublons' ? dup.ids.has(i.id) : i.category === catState.cat)) &&
       (!sub || SUBS[catState.cat].key(i) === sub) &&
       (!catState.set || i.set_name === catState.set) &&
-      (!q || `${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.notes ?? ''}`.toLowerCase().includes(q)));
+      (!q.length || ((hay) => q.every((w) => hay.includes(w)))(searchNorm(`${i.name} ${i.set_name ?? ''} ${i.card_number ?? ''} ${i.notes ?? ''}`))));
     const val = (i) => (isSold(i) ? proceedsOf(i) : isOpened(i) ? costOf(i) ?? -1 : i.current ? i.current.value * i.quantity : -1);
     const sorters = {
       valeur: (a, b) => val(b) - val(a),
@@ -1408,7 +1412,7 @@ async function viewCatalogue(filter) {
     const sum = list.reduce((s, i) => s + Math.max(val(i), 0), 0);
     const lines = `${list.length} ligne${list.length > 1 ? 's' : ''}`;
     document.getElementById('count').textContent = catState.cat === 'doublons'
-      ? `${dup.groups} carte${dup.groups > 1 ? 's' : ''} en plusieurs exemplaires · ${dup.extra} exemplaire${dup.extra > 1 ? 's' : ''} en trop, valeur ${eur(dup.extraValue)}${q ? ` (recherche : ${lines})` : ''}`
+      ? `${dup.groups} carte${dup.groups > 1 ? 's' : ''} en plusieurs exemplaires · ${dup.extra} exemplaire${dup.extra > 1 ? 's' : ''} en trop, valeur ${eur(dup.extraValue)}${q.length ? ` (recherche : ${lines})` : ''}`
       : catState.cat === 'vendus'
         ? `${lines} · ${eur(list.reduce((s, i) => s + proceedsOf(i), 0))} de ventes nettes`
         : catState.cat === 'ouverts'
