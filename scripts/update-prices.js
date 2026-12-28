@@ -133,7 +133,10 @@ if (sealed.length) {
     // Prix suspect : on l'enregistre quand même (il ne sera pas resignalé demain), mais une valeur manuelle
     // du même jour garde la valeur affichée jusqu'à ce que Cardmarket publie un nouveau prix moyen.
     const kept = shown.get(item.id);
-    const why = suspectGuidePrice(price, kept);
+    let why = suspectGuidePrice(price, kept);
+    // Premier prix Cardmarket de l'objet (objet tout juste relié, valeur précédente venue de TCGdex ou saisie) :
+    // l'écart vient du changement de source, pas du marché, on l'accepte
+    if (why && !(await selectAll(`price_history?select=item_id&item_id=eq.${item.id}&source=eq.cardmarket&limit=1`)).length) why = null;
     if (why) {
       rows.push({ item_id: item.id, user_id: item.user_id, date: today, value: kept, low: null, avg30: null, source: 'manuel' });
       suspects.push({ name: item.name, why, value: price.value, low: price.low, kept });
