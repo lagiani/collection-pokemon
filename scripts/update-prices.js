@@ -123,6 +123,7 @@ if (reverseFallback.length) console.log(`${reverseFallback.length} reverses pris
 // Valeur affichée dans l'appli (valeur manuelle prioritaire), référence du contrôle des prix suspects
 const shown = new Map((sealed.length ? await selectAll('item_values?select=item_id,value&order=item_id') : []).map((r) => [r.item_id, Number(r.value)]));
 const suspects = [];
+const newlyLinked = []; // objets dont c'est le premier prix Cardmarket
 if (sealed.length) {
   let sealedWithout = 0;
   for (const item of sealed) {
@@ -136,7 +137,8 @@ if (sealed.length) {
     let why = suspectGuidePrice(price, kept);
     // Premier prix Cardmarket de l'objet (objet tout juste relié, valeur précédente venue de TCGdex ou saisie) :
     // l'écart vient du changement de source, pas du marché, on l'accepte
-    if (why && !(await selectAll(`price_history?select=item_id&item_id=eq.${item.id}&source=eq.cardmarket&limit=1`)).length) why = null;
+    const first = !(await selectAll(`price_history?select=item_id&item_id=eq.${item.id}&source=eq.cardmarket&limit=1`)).length;
+    if (first) { why = null; newlyLinked.push(item.id); }
     if (why) {
       rows.push({ item_id: item.id, user_id: item.user_id, date: today, value: kept, low: null, avg30: null, source: 'manuel' });
       suspects.push({ name: item.name, why, value: price.value, low: price.low, kept });
@@ -182,6 +184,14 @@ for (let i = 0; i < rows.length; i += 500) {
 }
 
 console.log(`${rows.length} prix modifiés enregistrés.`);
+
+// Objet tout juste relié à Cardmarket : un prix TCGdex du même jour (relevé fait avant la liaison) serait à égalité
+// de date avec le prix Cardmarket dans la vue item_values ; on le supprime pour que le prix Cardmarket s'affiche.
+if (newlyLinked.length) {
+  const res = await fetch(`${URL}/rest/v1/price_history?item_id=in.(${newlyLinked.join(',')})&date=eq.${today}&source=eq.tcgdex`, { method: 'DELETE', headers: { ...headers, Prefer: 'return=minimal' } });
+  if (!res.ok) throw new Error(`Nettoyage des prix TCGdex du jour : ${res.status} ${await res.text()}`);
+  console.log(`${newlyLinked.length} objet(s) relié(s) à Cardmarket aujourd'hui.`);
+}
 
 // Scellé sans extension saisie : extension du catalogue Cardmarket (data/scelle.json, construit juste avant)
 try {
