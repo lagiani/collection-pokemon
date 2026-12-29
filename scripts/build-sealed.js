@@ -44,6 +44,7 @@ const TERMS_FR = [
   [/Booster Bundle/gi, 'Bundle', 'Lot de boosters'],
   [/3-Pack Blister/gi, 'Tri-pack', 'Blister 3 boosters'],
   [/1-Pack Blister/gi, 'Blister 1 booster', ''],
+  [/Sleeved Booster(?! Case)/gi, 'Booster sous blister', 'Sleeved'],
   [/Checklane Blister/gi, 'Blister', ''],
   [/Mini Tins?\b/gi, 'Mini-tin', 'Mini boîte Pokébox'],
   [/Poké Ball Tin/gi, 'Boîte Poké Ball', 'Pokébox Tin'],
@@ -228,7 +229,7 @@ async function main() {
     // Extension aussi pour les produits avec photo : son logo remplace une photo TCGplayer introuvable
     const setId = setIds.find(([rx]) => rx.test(p.name))?.[1] ?? null;
     if (tp) withImage++;
-    products.push([p.idProduct, p.name, alias === p.name ? '' : alias, CATEGORY_FR[p.categoryName] ?? 'Autre', setFr,
+    products.push([p.idProduct, p.name, alias === p.name ? '' : alias, (/Sleeved Booster(?! Case)/i.test(p.name) ? 'Blister' : CATEGORY_FR[p.categoryName] ?? 'Autre'), setFr,
       trend != null ? Math.round(trend * 100) / 100 : null, g?.low > 0 ? g.low : null, [...keywords].join(' '), g?.trend > 0 ? g.trend : null,
       ref, past.length || null, tp, setId]);
   }
