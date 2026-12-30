@@ -113,7 +113,9 @@ const TP_MANUAL = { 905506: 190360 /* General Mills 2018 Sun & Moon */,
   720978: 520353 /* Evolving Powers Premium Collection (Target Exclusive) */, 568812: 565344 /* Towering Perfection = S7D Skyscraping Perfection, display japonais */,
   719694: 504467 /* 151 Booster (ambigu avec « Code Card - 151 Booster Pack ») */ };
 // Produits absents de TCGplayer : photo prise sur leur fiche Cardmarket, rangée dans data/img/scelle/<id>.jpg
-const LOCAL_IMG = new Set([287086 /* Platinum Poster Pack */, 829963 /* Adventure Collection Gift Box: Blastoise */]);
+const LOCAL_IMG = new Set([287086 /* Platinum Poster Pack */, 829963 /* Adventure Collection Gift Box: Blastoise */,
+  903877 /* 30th Celebration Simplified Chinese Coin Set */, 862201 /* CSV7C: Blade Awakening Coin Set */,
+  829949 /* 151C: Collect 151 Gathering Booster */, 915907 /* Paldea Magnetic Coin Set Part 2 */]);
 function words(s) {
   const t = s.replace(/[’']/g, '')
     // Traductions divergentes des titres japonais (Cardmarket / TCGplayer)
