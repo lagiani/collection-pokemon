@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 129;
+const APP_VERSION = 130;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -33,7 +33,7 @@ const LANG_LABELS = Object.fromEntries(LANGUAGES.map((l) => [l, `${FLAGS[l]} ${l
 const CONDITIONS = ['Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor'];
 const GRADERS = ['PSA', 'CGC', 'PCA', 'Collect Aura', 'BGS', 'Autre'];
 // Blister : un seul booster sous blister (avec ou sans carte promo) ; Duo-pack et Tri-pack : 2 ou 3 boosters
-const PRODUCT_TYPES = ['Coffret Dresseur d\'Élite', 'UPC', 'Display', 'Bundle', 'Coffret', 'Booster', 'Blister', 'Duo-pack', 'Tri-pack', 'Pokébox / Tin', 'Mini-tin', 'Autre'];
+const PRODUCT_TYPES = ['Coffret Dresseur d\'Élite', 'UPC', 'Display', 'Bundle', 'Coffret', 'Booster', 'Blister', 'Duo-pack', 'Tri-pack', 'Pokébox / Tin', 'Mini-tin', 'Kit du dresseur', 'Deck', 'Lot', 'Autre'];
 
 function toast(msg, ms = 2600) {
   const t = document.getElementById('toast');
