@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 128;
+const APP_VERSION = 129;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -2307,7 +2307,10 @@ async function viewItem(id) {
   // Hors ligne : fiche sans historique plutôt qu'une erreur
   if (error && offlineSince && isNetErr(error)) hist = [];
   else if (error) throw error;
-  const img = i.image_url ? imgUrl(i.image_url, 'high') : (await photoUrl(i.photo_path)) ?? (i.tcgdex_id && i.category !== 'scelle' ? await altImage(i.tcgdex_id).then((u) => (u ? imgUrl(u, 'high') : null)) : null);
+  // Scellé relié à Cardmarket sans photo : image du catalogue (comme dans les listes)
+  const catImg = !i.image_url && !i.photo_path && i.category === 'scelle' && i.cardmarket_id
+    ? (await getSealedCatalog().catch(() => null))?.byId.get(Number(i.cardmarket_id))?.img : null;
+  const img = i.image_url ? imgUrl(i.image_url, 'high') : (await photoUrl(i.photo_path)) ?? (catImg ? imgUrl(catImg) : null) ?? (i.tcgdex_id && i.category !== 'scelle' ? await altImage(i.tcgdex_id).then((u) => (u ? imgUrl(u, 'high') : null)) : null);
   const photo = i.image_url && i.photo_path ? await photoUrl(i.photo_path) : null;
   const cur = i.current;
   const cost = costOf(i);
