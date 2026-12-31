@@ -117,7 +117,8 @@ const LOCAL_IMG = new Set([287086 /* Platinum Poster Pack */, 829963 /* Adventur
   903877 /* 30th Celebration Simplified Chinese Coin Set */, 862201 /* CSV7C: Blade Awakening Coin Set */,
   829949 /* 151C: Collect 151 Gathering Booster */, 915907 /* Paldea Magnetic Coin Set Part 2 */,
   895624 /* CSVH5C: Happy Set Mewtwo & Dragonite & Camerupt & Sinistcha Box Set */, 804177 /* Sword & Shield Trainer Collection Gift Box */,
-  295484 /* SM Trainer Kit: Lycanroc & Alolan Raichu */]);
+  295484 /* SM Trainer Kit: Lycanroc & Alolan Raichu */,
+  895484 /* CSV10C: Chasing Glory Together Booster */, 918516 /* CSV10.5C: Black Bolt S-Ch Booster */]);
 function words(s) {
   const t = s.replace(/[’']/g, '')
     // Traductions divergentes des titres japonais (Cardmarket / TCGplayer)
