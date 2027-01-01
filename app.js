@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 141;
+const APP_VERSION = 142;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1626,14 +1626,14 @@ async function viewSets() {
     ? (near.length ? near.map((e) => setTile({ ...e, missing: e.total - e.have }, logos)).join('') : `<p class="muted small">Aucun set complété à ${SETS_NEAR} % ou plus pour l'instant.</p>`)
     : entries.map((e) => setTile(e, logos)).join(''));
   el.innerHTML = `
-    <div class="sfilters">
-      <div class="seg" id="setsview"><button data-v="" aria-pressed="${!setsRows()}">Tuiles</button><button data-v="rows" aria-pressed="${setsRows()}">Liste</button></div>
-      <div class="seg" id="setsnear"><button aria-pressed="${setsNear}">Presque finis (${near.length})</button></div>
-    </div>
     <details class="sexpl"><summary class="small muted">Explications</summary>
       <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
       <p class="muted small">« Presque finis » : sets complétés à au moins ${SETS_NEAR} % mais pas encore finis, du plus avancé au moins avancé, avec le nombre de cartes qui manquent. Touche à nouveau le bouton pour tout revoir.</p>
     </details>
+    <div class="sfilters big">
+      <div class="seg" id="setsview"><button data-v="" aria-pressed="${!setsRows()}">Tuiles</button><button data-v="rows" aria-pressed="${setsRows()}">Liste</button></div>
+      <div class="seg" id="setsnear"><button aria-pressed="${setsNear}">Presque finis (${near.length})</button></div>
+    </div>
     <div class="settiles${setsRows() ? ' rows' : ''}" id="setslist">${drawList()}</div>
     <h2>Promos anglaises</h2>
     <p class="muted small">Promos sorties seulement en anglais, sans version française. Elles ne comptent dans aucune extension ni dans les totaux.</p>
