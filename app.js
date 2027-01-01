@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 131;
+const APP_VERSION = 132;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1626,7 +1626,7 @@ async function viewSets() {
 // ---------------------------------------------------------------------------
 // Séries : note S / A / B / C de chaque extension (data/series.json, calculée chaque jour sur les prix Cardmarket)
 // ---------------------------------------------------------------------------
-const SERIES_SORT = { note: 'Note', cote: 'Prix du booster', phares: 'Cartes phares', dyn: 'Dynamique' };
+const SERIES_SORT = { note: 'Note', cote: 'Prix du booster', phares: 'Cartes phares', dyn: 'Hausse récente' };
 const seriesState = { era: 'recente', mine: false, sort: 'note' };
 // Prix du marché (pas ceux de la collection) : affichés même en mode discret
 const mkt = (n, dec = 2) => (n == null ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: n >= 100 ? 0 : dec }));
@@ -1661,7 +1661,7 @@ async function viewSeries() {
         <span class="sinfo"><b>${esc(r.name)}</b>${r.serie ? ` <span class="muted small">${esc(r.serie)}</span>` : ''}
           <span class="small">Booster ${mkt(r.booster.price)}${r.display ? ` · Display ${mkt(r.display.price)}` : ''} · Phares ${mkt(r.topValue, 0)} · <span class="${r.trend > 0 ? 'up' : r.trend < 0 ? 'down' : ''}">${pctMove(r.trend)}</span></span>
           <span class="small muted">${r.top.map(([n, v]) => `${esc(n)} ${mkt(v, 0)}`).join(' · ')}</span>
-          <span class="small muted">Rangs : booster ${r.ranks[0]} · cartes phares ${r.ranks[1]} · dynamique ${r.ranks[2]}</span>
+          <span class="small muted">Rangs : booster ${r.ranks[0]} · cartes phares ${r.ranks[1]} · hausse récente ${r.ranks[2]}</span>
           ${have ? `<span class="small have">Dans ta collection : ${have}</span>` : ''}</span>
         <span class="sscore">${r.score}<small>/100</small></span></a></li>`;
     };
@@ -1671,6 +1671,7 @@ async function viewSeries() {
         <div class="seg" id="s-mine"><button data-mine="" aria-pressed="${!seriesState.mine}">Toutes</button><button data-mine="1" aria-pressed="${seriesState.mine}">Ma collection (${all.filter((r) => mine.has(r.id)).length})</button></div>
         <select id="s-sort" aria-label="Trier">${Object.entries(SERIES_SORT).map(([k, v]) => `<option value="${k}"${k === seriesState.sort ? ' selected' : ''}>Trier : ${v}</option>`).join('')}</select>
       </div>
+      ${seriesState.sort === 'dyn' ? '<p class="small">Hausse récente : prix des dernières semaines comparés à ceux du mois (booster, display et 10 cartes phares). En vert, l\'extension monte ; en rouge, elle baisse.</p>' : ''}
       <p class="muted small">${seriesState.era === 'recente' ? 'Méga-Évolution, Écarlate et Violet, Épée et Bouclier' : 'Extensions jusqu\'à Soleil et Lune'} : chaque extension est notée par rapport aux autres de la même époque. Prix Cardmarket du ${frDate(String(data.updated).slice(0, 10))}.</p>
       ${list.length ? `<ul class="series">${list.map(row).join('')}</ul>` : '<p class="muted">Aucune extension de cette époque dans ta collection.</p>'}
       <details class="howto"><summary>Comment la note est calculée</summary>
@@ -1678,7 +1679,7 @@ async function viewSeries() {
         <ul class="small">
           <li><b>Prix du booster</b> : prix moyen de vente d'un booster à l'unité. Plus il est haut, plus l'extension est cotée, mais moins elle a de marge de hausse.</li>
           <li><b>Cartes phares</b> : valeur des 10 cartes les plus chères (moyenne des ventes sur 30 jours). Elle mesure la demande pour les cartes de l'extension.</li>
-          <li><b>Dynamique</b> : évolution récente du booster et du display (prix du jour comparé à la médiane des 30 derniers jours) et des cartes phares (moyenne 7 jours comparée à la moyenne 30 jours).</li>
+          <li><b>Hausse récente</b> : évolution des prix des dernières semaines du booster et du display (prix du jour comparé à la médiane des 30 derniers jours) et des cartes phares (moyenne 7 jours comparée à la moyenne 30 jours).</li>
         </ul>
         <p class="small">Lettres : S pour les 10 % les mieux notées, A jusqu'à 30 %, B jusqu'à 65 %, C pour les autres. Le rang de chaque critère est indiqué sous chaque extension.</p>
         <p class="small muted">Limites : Cardmarket mélange toutes les langues dans le prix d'un produit scellé, et ne publie pas l'historique au-delà de 30 jours. C'est un indicateur du marché, pas une prédiction : une extension qui monte peut redescendre, notamment en cas de réimpression.</p>
