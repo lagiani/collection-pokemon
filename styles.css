@@ -529,3 +529,6 @@ details.howto { margin: 14px 0; }
 .sfilters { display: flex; flex-wrap: nowrap; gap: 5px; align-items: center; margin: 4px 0; }
 .sfilters .seg { margin: 0; flex-wrap: nowrap; gap: 3px; flex: none; }
 .sfilters .seg button { padding: 4px 5px; font-size: .68rem; white-space: nowrap; letter-spacing: -.01em; }
+details.sexpl { margin: 2px 0 4px; }
+details.sexpl summary { cursor: pointer; padding: 4px 0; }
+details.sexpl p { margin: 4px 0; }
