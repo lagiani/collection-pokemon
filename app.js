@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 139;
+const APP_VERSION = 140;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1622,11 +1622,20 @@ async function viewSets() {
   if (!el) return;
   el.innerHTML = `
     <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
-    <div class="settiles">${entries.map((e) => setTile(e, logos)).join('')}</div>
+    <div class="seg sub" id="setsview"><button data-v="" aria-pressed="${!setsRows()}">Tuiles</button><button data-v="rows" aria-pressed="${setsRows()}">Liste</button></div>
+    <div class="settiles${setsRows() ? ' rows' : ''}">${entries.map((e) => setTile(e, logos)).join('')}</div>
     <h2>Promos anglaises</h2>
     <p class="muted small">Promos sorties seulement en anglais, sans version française. Elles ne comptent dans aucune extension ni dans les totaux.</p>
-    <div class="settiles" id="enpromos">${skRep(6, () => skBox('150px'))}</div>
+    <div class="settiles${setsRows() ? ' rows' : ''}" id="enpromos">${skRep(6, () => skBox('150px'))}</div>
     ${failed ? `<p class="down small">${failed} set${failed > 1 ? 's' : ''} non chargé${failed > 1 ? 's' : ''} (${offlineSince || !navigator.onLine ? 'hors ligne : jamais ouverts avec du réseau sur ce téléphone' : 'TCGdex ne répond pas'}) : recharge la page${offlineSince || !navigator.onLine ? ' une fois le réseau revenu' : ''}.</p>` : ''}`;
+  // Vue en tuiles (par défaut) ou en liste compacte, gardée sur le téléphone
+  el.querySelector('#setsview').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    try { localStorage.setItem('sets-view', b.dataset.v); } catch { /* stockage indisponible */ }
+    el.querySelectorAll('#setsview button').forEach((x) => x.setAttribute('aria-pressed', x === b));
+    el.querySelectorAll('.settiles').forEach((x) => x.classList.toggle('rows', !!b.dataset.v));
+  });
   // Promos anglaises : chargées après, sans retarder les extensions
   const promo = (await Promise.allSettled(Object.keys(EN_PROMOS).map((b) => getSet(`en-${b}`))))
     .filter((r) => r.status === 'fulfilled' && r.value.cards?.length).map((r) => r.value);
@@ -1747,6 +1756,7 @@ async function viewSeries() {
   draw();
 }
 
+const setsRows = () => { try { return localStorage.getItem('sets-view') === 'rows'; } catch { return false; } };
 function setTile(e, logos) {
   return `<a class="settile${e.pct >= 100 ? ' done' : ''}" href="#/set/${encodeURIComponent(e.key)}" title="${esc(e.name)}${e.sub ? ` (${esc(e.sub)})` : ''} : ${e.have} / ${e.total} cartes">
       <div class="logo">${logoImg(logos[e.sets[0].base ?? e.sets[0].id], 'setlogo tile')}</div>
