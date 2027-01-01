@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 134;
+const APP_VERSION = 135;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1673,9 +1673,9 @@ async function viewSeries() {
     el.innerHTML = `
       <div class="sfilters">
       <div class="seg" id="s-era"><button data-era="recente" aria-pressed="${seriesState.era === 'recente'}">Récentes (${count('recente')})</button><button data-era="ancienne" aria-pressed="${seriesState.era === 'ancienne'}">Anciennes (${count('ancienne')})</button></div>
-        <div class="seg" id="s-mine"><button data-mine="" aria-pressed="${!seriesState.mine}">Toutes</button><button data-mine="1" aria-pressed="${seriesState.mine}">● Miennes (${all.filter((r) => mine.has(r.id)).length})</button></div>
-        <select id="s-sort" aria-label="Trier">${Object.entries(SERIES_SORT).map(([k, v]) => `<option value="${k}"${k === seriesState.sort ? ' selected' : ''}>Trier : ${v}</option>`).join('')}</select>
+        <div class="seg" id="s-mine"><button data-mine="" aria-pressed="${!seriesState.mine}">Toutes</button><button data-mine="1" aria-pressed="${seriesState.mine}">Ma collection (${all.filter((r) => mine.has(r.id)).length})</button></div>
       </div>
+        <select id="s-sort" aria-label="Trier">${Object.entries(SERIES_SORT).map(([k, v]) => `<option value="${k}"${k === seriesState.sort ? ' selected' : ''}>Trier : ${v}</option>`).join('')}</select>
       ${seriesState.sort === 'dyn' ? '<p class="small">Hausse récente : prix des dernières semaines comparés à ceux du mois (booster, display et 10 cartes phares). En vert, l\'extension monte ; en rouge, elle baisse.</p>' : ''}
       <p class="muted small">${seriesState.era === 'recente' ? 'Méga-Évolution, Écarlate et Violet, Épée et Bouclier' : 'Jusqu\'à Soleil et Lune'}, notées entre elles · prix du ${frDate(String(data.updated).slice(0, 10))} · touche une ligne pour le détail.</p>
       ${list.length ? `<ul class="series">${list.map(row).join('')}</ul>` : '<p class="muted">Aucune extension de cette époque dans ta collection.</p>'}
