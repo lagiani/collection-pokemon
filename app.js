@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 137;
+const APP_VERSION = 138;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1682,7 +1682,7 @@ async function viewSeries() {
           <div>${r.top.map(([n, v]) => `${esc(n)} ${mkt(v, 0)}`).join(' · ')}</div>
           <div class="muted">Rangs : booster ${r.ranks[0]} · cartes phares ${r.ranks[1]} · hausse récente ${r.ranks[2]}${recent ? '' : ' (hors note)'}</div>
           ${have ? `<div class="have">Dans ta collection : ${have}</div>` : ''}
-          ${prods.length ? `<div class="sprods"><div class="muted">Produits à acheter (prix Cardmarket du jour) :</div>${prods.map((p) => `<div class="sprod"><span class="pn">${esc(p.fr)}</span><b>${mkt(p.price)}</b>${wishBtn(p.id)}<a href="#/ajouter/scelle:${p.id}" title="Ajouter à ma collection">+ Ajouter</a></div>`).join('')}</div>` : ''}
+          ${prods.length ? `<div class="sprods"><div class="muted">Produits à acheter (prix Cardmarket du jour) :</div>${prods.map((p) => `<div class="sprod"><span class="pn">${esc(p.fr)}</span><b>${mkt(p.price)}</b><span class="pacts"><a href="${cardmarketUrl(p.id, 'FR')}" target="_blank" rel="noopener" class="cmbuy" title="Offres en français sur Cardmarket">Cardmarket ↗</a>${wishBtn(p.id)}<a href="#/ajouter/scelle:${p.id}" title="Ajouter à ma collection">+ Ajouter</a></span></div>`).join('')}</div>` : ''}
           <a href="#/set/${encodeURIComponent(r.id)}">Voir le set ›</a>
         </div></details></li>`;
     };
