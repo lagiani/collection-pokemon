@@ -555,3 +555,7 @@ details.sexpl p { margin: 4px 0; }
 .sfilters.big { justify-content: flex-start; gap: 10px; margin: 6px 0 10px; }
 /* Même taille que les boutons du catalogue */
 .sfilters.big .seg button { padding: 6px 12px; font-size: .85rem; }
+.settile .fin { font-size: .7rem; }
+.settiles.rows .settile { grid-template-areas: "logo name pct" "logo bar cnt" "logo fin fin"; }
+.settiles.rows .fin { grid-area: fin; }
+.setsnearsort { grid-column: 1 / -1; }

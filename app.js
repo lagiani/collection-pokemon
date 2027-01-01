@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 145;
+const APP_VERSION = 146;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1423,14 +1423,14 @@ async function viewCatalogue(filter) {
     // Doublons, tri par défaut : ce que la revente des exemplaires en trop rapporterait
     const dupVal = (i) => { const d = dup.byId.get(i.id); return d?.unit != null ? d.extra * d.unit : -1; };
     list = [...list].sort(catState.cat === 'doublons' && catState.sort === 'valeur' ? (a, b) => dupVal(b) - dupVal(a) || a.name.localeCompare(b.name, 'fr') : sorters[catState.sort] ?? sorters.valeur);
-    const dupNote = (i) => { const d = dup.byId.get(i.id); return d ? `${d.qty} au total · ${d.extra} en trop${d.unit != null ? ` ≈ ${eur(d.extra * d.unit)}` : ''}${d.lines > 1 ? ` (${d.lines} lignes)` : ''}` : ''; };
+    const dupNote = (i) => { const d = dup.byId.get(i.id); return d ? `${d.qty} au total · ${d.extra} en trop${d.unit != null ? ` ≈ ${eur(d.extra * d.unit)}` : ''}${d.lines > 1 ? ` (${d.lines} lignes)` : ''}${d.unit != null && d.unit < DUP_SELL_MIN ? ' · ne vaut pas l\'envoi' : ''}` : ''; };
     const gainSort = ['pv', 'pvpct', 'mv'].includes(catState.sort);
     const gainNote = (i) => { const g = gainOf(i); return g ? `${g.eur >= 0 ? '+' : ''}${eur(g.eur)} (${g.pct >= 0 ? '+' : ''}${g.pct.toLocaleString('fr-FR', { maximumFractionDigits: 0 })} %)` : 'prix d\'achat non saisi'; };
     gainNote.colored = true;
     const sum = list.reduce((s, i) => s + Math.max(val(i), 0), 0);
     const lines = `${list.length} ligne${list.length > 1 ? 's' : ''}`;
     document.getElementById('count').textContent = catState.cat === 'doublons'
-      ? `${dup.groups} carte${dup.groups > 1 ? 's' : ''} en plusieurs exemplaires · ${dup.extra} exemplaire${dup.extra > 1 ? 's' : ''} en trop, valeur ${eur(dup.extraValue)}${q.length ? ` (recherche : ${lines})` : ''}`
+      ? `${dup.groups} carte${dup.groups > 1 ? 's' : ''} en plusieurs exemplaires · ${dup.extra} exemplaire${dup.extra > 1 ? 's' : ''} en trop, valeur ${eur(dup.extraValue)}${dup.sellN ? ` · à vendre (${eur(DUP_SELL_MIN)} ou plus l'unité) : ${dup.sellN} exemplaire${dup.sellN > 1 ? 's' : ''} ≈ ${eur(dup.sellValue)}` : ''}${q.length ? ` (recherche : ${lines})` : ''}`
       : catState.cat === 'vendus'
         ? `${lines} · ${eur(list.reduce((s, i) => s + proceedsOf(i), 0))} de ventes nettes`
         : catState.cat === 'ouverts'
@@ -1623,13 +1623,30 @@ async function viewSets() {
   if (!el) return;
   // Sets presque finis : au moins SETS_NEAR %, pas encore complets, du plus avancé au moins avancé
   const near = entries.filter((e) => e.pct >= SETS_NEAR && e.pct < 100).sort((a, b) => b.pct - a.pct || (a.total - a.have) - (b.total - b.have));
+  // Coût pour finir (cartes manquantes au prix Cardmarket), calculé à la demande
+  const finish = new Map();
+  const nearSorted = () => (nearSort === 'cost'
+    ? [...near].sort((a, b) => (finish.get(a.key)?.cost ?? Infinity) - (finish.get(b.key)?.cost ?? Infinity))
+    : near);
   const drawList = () => (setsNear
-    ? (near.length ? near.map((e) => setTile({ ...e, missing: e.total - e.have }, logos)).join('') : `<p class="muted small">Aucun set complété à ${SETS_NEAR} % ou plus pour l'instant.</p>`)
+    ? (near.length ? `<div class="seg sub setsnearsort"><button data-s="pct" aria-pressed="${nearSort === 'pct'}">Plus avancés</button><button data-s="cost" aria-pressed="${nearSort === 'cost'}">Moins chers à finir</button></div>`
+      + nearSorted().map((e) => setTile({ ...e, missing: e.total - e.have, finish: finish.has(e.key) ? finish.get(e.key) : undefined }, logos)).join('')
+      : `<p class="muted small">Aucun set complété à ${SETS_NEAR} % ou plus pour l'instant.</p>`)
     : entries.map((e) => setTile(e, logos)).join(''));
+  let costsLoading = false;
+  const loadCosts = async () => {
+    if (costsLoading) return;
+    costsLoading = true;
+    for (const e of near) {
+      if (finish.has(e.key)) continue;
+      finish.set(e.key, await costToFinish(e));
+      if (setsNear) el.querySelector('#setslist').innerHTML = drawList();
+    }
+  };
   el.innerHTML = `
     <details class="sexpl"><summary class="small muted">Explications</summary>
       <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
-      <p class="muted small">« Presque finis » : sets complétés à au moins ${SETS_NEAR} % mais pas encore finis, du plus avancé au moins avancé, avec le nombre de cartes qui manquent. Touche à nouveau le bouton pour tout revoir.</p>
+      <p class="muted small">« Presque finis » : sets complétés à au moins ${SETS_NEAR} % mais pas encore finis, du plus avancé au moins avancé, avec le nombre de cartes qui manquent et leur coût au prix Cardmarket (version normale, comme dans la fiche du set ; au-delà de 60 cartes manquantes, ouvre le set pour le voir). « Moins chers à finir » les range du moins cher au plus cher. Touche à nouveau le bouton pour tout revoir.</p>
     </details>
     <div class="sfilters big">
       <div class="seg" id="setsview"><button data-v="" aria-pressed="${!setsRows()}">Tuiles</button><button data-v="rows" aria-pressed="${setsRows()}">Liste</button></div>
@@ -1652,7 +1669,15 @@ async function viewSets() {
     setsNear = !setsNear;
     ev.currentTarget.setAttribute('aria-pressed', setsNear);
     el.querySelector('#setslist').innerHTML = drawList();
+    if (setsNear) loadCosts();
   });
+  el.querySelector('#setslist').addEventListener('click', (ev) => {
+    const b = ev.target.closest('.setsnearsort button');
+    if (!b) return;
+    nearSort = b.dataset.s;
+    el.querySelector('#setslist').innerHTML = drawList();
+  });
+  if (setsNear) loadCosts();
   // Promos anglaises : chargées après, sans retarder les extensions
   const promo = (await Promise.allSettled(Object.keys(EN_PROMOS).map((b) => getSet(`en-${b}`))))
     .filter((r) => r.status === 'fulfilled' && r.value.cards?.length).map((r) => r.value);
@@ -1775,7 +1800,29 @@ async function viewSeries() {
 
 // Filtre « Presque finis » de la page Sets (seuil en %)
 const SETS_NEAR = 50;
-let setsNear = false;
+let setsNear = false, nearSort = 'pct';
+// Coût pour finir un set : somme des prix Cardmarket des cartes manquantes (version normale, sinon reverse),
+// comme la fiche du set. Prix déjà relevés par la fiche du set réutilisés ; au-delà de 60 manquantes, pas de calcul.
+async function costToFinish(e) {
+  const miss = e.cards.filter((c) => !e.mine.has(c.id));
+  if (miss.length > 60) return null;
+  const cached = Object.assign({}, ...e.sets.map((s) => { try { return JSON.parse(localStorage.getItem(`setdetails2:${s.id}`))?.cards ?? {}; } catch { return {}; } }));
+  let cost = 0, unpriced = 0;
+  const queue = [...miss];
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) {
+      const c = queue.shift();
+      let p = null;
+      if (cached[c.id]) p = cached[c.id].p ?? cached[c.id].pr;
+      else {
+        const d = await fetchCard(c.id).catch(() => null), cm = d?.pricing?.cardmarket;
+        if (d) p = pickPrice(cm, 'normal')?.value ?? (d.variants?.reverse ? pickPrice(cm, 'reverse')?.value : null) ?? null;
+      }
+      if (p != null) cost += Number(p); else unpriced++;
+    }
+  }));
+  return { cost, unpriced };
+}
 const setsRows = () => { try { return localStorage.getItem('sets-view') === 'rows'; } catch { return false; } };
 function setTile(e, logos) {
   return `<a class="settile${e.pct >= 100 ? ' done' : ''}" href="#/set/${encodeURIComponent(e.key)}" title="${esc(e.name)}${e.sub ? ` (${esc(e.sub)})` : ''} : ${e.have} / ${e.total} cartes">
@@ -1783,7 +1830,8 @@ function setTile(e, logos) {
       <div class="setname">${esc(e.name)}</div>
       <div class="pct">${fmtPct(e.pct)}</div>
       <div class="bar" role="img" aria-label="${fmtPct(e.pct)} acquis"><span style="width:${e.pct.toFixed(2)}%"></span></div>
-      <div class="cnt small muted">${e.have} / ${e.total}${e.missing ? ` · manque ${e.missing}` : ''}</div></a>`;
+      <div class="cnt small muted">${e.have} / ${e.total}${e.missing ? ` · manque ${e.missing}` : ''}</div>
+      ${e.missing ? `<div class="fin small muted">${e.finish === undefined ? 'coût pour finir…' : e.finish === null ? 'coût : ouvre le set' : `≈ ${eur(e.finish.cost)} pour finir${e.finish.unpriced ? ` (${e.finish.unpriced} sans prix)` : ''}`}</div>` : ''}</a>`;
 }
 
 // Fiches détaillées des cartes d'un set (variantes et prix), gardées 12 h sur le téléphone.
@@ -2057,6 +2105,8 @@ async function viewSet(key) {
 }
 
 // Doublons : cartes (non gradées, non vendues) détenues en plus d'un exemplaire, même carte, variante et langue
+// Doublon qui vaut la peine d'être vendu : seuil à l'unité (en dessous, les frais d'envoi mangent la vente)
+const DUP_SELL_MIN = 1;
 function duplicates(items) {
   const groups = new Map();
   for (const i of items) {
@@ -2065,7 +2115,7 @@ function duplicates(items) {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(i);
   }
-  const res = { ids: new Set(), groups: 0, extra: 0, extraValue: 0, byId: new Map() };
+  const res = { ids: new Set(), groups: 0, extra: 0, extraValue: 0, sellN: 0, sellValue: 0, byId: new Map() };
   for (const g of groups.values()) {
     const qty = g.reduce((s, i) => s + i.quantity, 0);
     if (qty < 2) continue;
@@ -2073,6 +2123,7 @@ function duplicates(items) {
     res.extra += qty - 1;
     const unit = g.find((i) => i.current)?.current.value;
     if (unit != null) res.extraValue += (qty - 1) * Number(unit);
+    if (unit != null && Number(unit) >= DUP_SELL_MIN) { res.sellN += qty - 1; res.sellValue += (qty - 1) * Number(unit); }
     const info = { qty, extra: qty - 1, unit: unit != null ? Number(unit) : null, lines: g.length };
     g.forEach((i) => { res.ids.add(i.id); res.byId.set(i.id, info); });
   }
