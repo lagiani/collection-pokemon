@@ -462,3 +462,11 @@ details.datasec[open] > summary { margin-bottom: 8px; }
 .sfilters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin: 10px 0 4px; }
 details.howto { margin: 14px 0; }
 .serie .slogo .setlogo { margin: 0; }
+
+/* Accueil compact : 4 petites tuiles par ligne, pour garder la répartition de la valeur en vue */
+.stack .tiles .tile { padding: 8px 10px; }
+.tiles.mini { grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 4px 0 10px; }
+.tiles.mini .tile { padding: 6px 5px 6px 7px; border-radius: 9px; }
+.tiles.mini .label { font-size: .66rem; }
+.tiles.mini .val { font-size: .88rem; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
+.tiles.mini .sub { font-size: .62rem; }
