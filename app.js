@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 136;
+const APP_VERSION = 137;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1627,35 +1627,50 @@ async function viewSets() {
 // Séries : note S / A / B / C de chaque extension (data/series.json, calculée chaque jour sur les prix Cardmarket)
 // ---------------------------------------------------------------------------
 const SERIES_SORT = { note: 'Note', cote: 'Prix du booster', phares: 'Cartes phares', dyn: 'Hausse récente' };
+const SERIES_ERAS = { recente: 'Récentes', intermediaire: '2011-2019', classique: 'Avant 2011' };
+const SERIES_ERA_TEXT = { recente: 'Méga-Évolution, Écarlate et Violet, Épée et Bouclier', intermediaire: 'Noir & Blanc, XY, Soleil et Lune', classique: 'De Wizards à HeartGold SoulSilver' };
+// Produits montrés dans le détail d'une extension : le moins cher de chaque type, dans cet ordre
+const SERIES_TYPES = ['Booster', 'Blister', 'Tri-pack', 'Bundle', 'Coffret Dresseur d\'Élite', 'Display', 'UPC', 'Coffret'];
 const seriesState = { era: 'recente', mine: false, sort: 'note' };
 // Prix du marché (pas ceux de la collection) : affichés même en mode discret
 const mkt = (n, dec = 2) => (n == null ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: n >= 100 ? 0 : dec }));
 const pctMove = (n) => (n == null ? '—' : `${n > 0 ? '+' : ''}${n.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`);
 async function viewSeries() {
   app.innerHTML = `<h2>Séries : note du marché</h2><div id="series">${skeleton('list')}</div>`;
-  const [data, items, cat, logos] = await Promise.all([
+  let [data, items, cat, logos, wishes] = await Promise.all([
     fetch('data/series.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => null),
-    loadItems(), getSealedCatalog().catch(() => null), getSetLogos().catch(() => ({})),
+    loadItems(), getSealedCatalog().catch(() => null), getSetLogos().catch(() => ({})), loadWishes().catch(() => []),
   ]);
   const el = document.getElementById('series');
   if (!el) return;
   if (!data?.sets?.length) { el.innerHTML = '<p class="muted">Notes indisponibles pour l\'instant : elles sont calculées chaque matin avec le relevé des prix.</p>'; return; }
-  // Ma collection par extension : cartes reliées à TCGdex, scellé du catalogue Cardmarket (hors éditions asiatiques)
+  if (!SERIES_ERAS[seriesState.era]) seriesState.era = 'recente';
+  // Ma collection par extension : cartes reliées à TCGdex, produits scellés de la fiche Cardmarket de l'extension
+  const setOfProduct = new Map();
+  for (const r of data.sets) for (const id of [r.booster.id, r.display?.id, ...(r.products ?? [])]) if (id) setOfProduct.set(id, r.id);
   const mine = new Map();
   const add = (set, k, q) => { if (!set) return; const m = mine.get(set) ?? { cartes: 0, scelle: 0 }; m[k] += q; mine.set(set, m); };
   for (const i of items.filter((x) => !isOut(x))) {
     if (i.category !== 'scelle' && i.tcgdex_id) add(setIdOf(i.tcgdex_id), 'cartes', i.quantity);
-    else if (i.category === 'scelle' && i.cardmarket_id && !['JP', 'CN', 'KR'].includes(i.language)) add(cat?.byId.get(Number(i.cardmarket_id))?.setId, 'scelle', i.quantity);
+    else if (i.category === 'scelle' && i.cardmarket_id) add(setOfProduct.get(Number(i.cardmarket_id)), 'scelle', i.quantity);
   }
+  const wishedCm = (id) => wishes.find((w) => w.kind === 'scelle' && Number(w.cardmarket_id) === id);
+  const wishBtn = (id) => `<button type="button" class="link wishbtn${wishedCm(id) ? ' on' : ''}" data-wcm="${id}">${wishedCm(id) ? '♥ Souhait' : '♡ Souhait'}</button>`;
+  // Produits à acheter : le moins cher de chaque type (prix du catalogue du jour)
+  const productsOf = (r) => {
+    const list = (r.products ?? []).map((id) => cat?.byId.get(id)).filter((p) => p?.price);
+    return SERIES_TYPES.map((t) => list.filter((p) => sealedType(p) === t).sort((a, b) => a.price - b.price)[0]).filter(Boolean);
+  };
   const sorters = { note: (r) => r.score, cote: (r) => r.booster.price, phares: (r) => r.topValue, dyn: (r) => r.trend ?? -1e9 };
   const draw = () => {
     const all = data.sets.filter((r) => r.era === seriesState.era);
     const list = all.filter((r) => !seriesState.mine || mine.has(r.id)).sort((a, b) => sorters[seriesState.sort](b) - sorters[seriesState.sort](a));
-    const count = (era) => data.sets.filter((r) => r.era === era).length;
+    const recent = seriesState.era === 'recente';
     const row = (r) => {
       const m = mine.get(r.id);
       const have = m ? [m.cartes && `${m.cartes} carte${m.cartes > 1 ? 's' : ''}`, m.scelle && `${m.scelle} scellé${m.scelle > 1 ? 's' : ''}`].filter(Boolean).join(', ') : '';
-      // Ligne compacte ; touchée, elle déplie le détail (cartes phares, rangs, lien vers le set)
+      const prods = productsOf(r);
+      // Ligne compacte ; touchée, elle déplie le détail (cartes phares, rangs, produits à acheter, lien vers le set)
       return `<li class="serie"><details><summary>
         <span class="tier t${r.tier}">${r.tier}</span>
         <span class="slogo">${logoImg(logos[r.id], 'setlogo')}</span>
@@ -1663,38 +1678,60 @@ async function viewSeries() {
           <span class="sline">Booster ${mkt(r.booster.price)} · Phares ${mkt(r.topValue, 0)} · <span class="${r.trend > 0 ? 'up' : r.trend < 0 ? 'down' : ''}">${pctMove(r.trend)}</span></span></span>
         <span class="sscore">${r.score}</span></summary>
         <div class="sdetail small">
-          ${r.serie ? `<div class="muted">${esc(r.serie)}${r.display ? ` · Display ${mkt(r.display.price)}` : ''}</div>` : ''}
+          ${r.serie ? `<div class="muted">${esc(r.serie)}</div>` : ''}
           <div>${r.top.map(([n, v]) => `${esc(n)} ${mkt(v, 0)}`).join(' · ')}</div>
-          <div class="muted">Rangs : booster ${r.ranks[0]} · cartes phares ${r.ranks[1]} · hausse récente ${r.ranks[2]}</div>
+          <div class="muted">Rangs : booster ${r.ranks[0]} · cartes phares ${r.ranks[1]} · hausse récente ${r.ranks[2]}${recent ? '' : ' (hors note)'}</div>
           ${have ? `<div class="have">Dans ta collection : ${have}</div>` : ''}
+          ${prods.length ? `<div class="sprods"><div class="muted">Produits à acheter (prix Cardmarket du jour) :</div>${prods.map((p) => `<div class="sprod"><span class="pn">${esc(p.fr)}</span><b>${mkt(p.price)}</b>${wishBtn(p.id)}<a href="#/ajouter/scelle:${p.id}" title="Ajouter à ma collection">+ Ajouter</a></div>`).join('')}</div>` : ''}
           <a href="#/set/${encodeURIComponent(r.id)}">Voir le set ›</a>
         </div></details></li>`;
     };
     el.innerHTML = `
       <div class="sfilters">
-      <div class="seg" id="s-era"><button data-era="recente" aria-pressed="${seriesState.era === 'recente'}">Récentes (${count('recente')})</button><button data-era="ancienne" aria-pressed="${seriesState.era === 'ancienne'}">Anciennes (${count('ancienne')})</button></div>
-        <div class="seg" id="s-mine"><button data-mine="" aria-pressed="${!seriesState.mine}">Toutes</button><button data-mine="1" aria-pressed="${seriesState.mine}">Ma collection (${all.filter((r) => mine.has(r.id)).length})</button></div>
+        <div class="seg" id="s-era">${Object.entries(SERIES_ERAS).map(([k, v]) => `<button data-era="${k}" aria-pressed="${seriesState.era === k}">${v}</button>`).join('')}</div>
+        <div class="seg" id="s-mine"><button aria-pressed="${seriesState.mine}">Ma collection (${all.filter((r) => mine.has(r.id)).length})</button></div>
       </div>
-        <select id="s-sort" aria-label="Trier">${Object.entries(SERIES_SORT).map(([k, v]) => `<option value="${k}"${k === seriesState.sort ? ' selected' : ''}>Trier : ${v}</option>`).join('')}</select>
+      <select id="s-sort" aria-label="Trier">${Object.entries(SERIES_SORT).map(([k, v]) => `<option value="${k}"${k === seriesState.sort ? ' selected' : ''}>Trier : ${v}</option>`).join('')}</select>
       <details class="sexpl"><summary class="small muted">Explications</summary>
-      ${seriesState.sort === 'dyn' ? '<p class="small">Hausse récente : prix des dernières semaines comparés à ceux du mois (booster, display et 10 cartes phares). En vert, l\'extension monte ; en rouge, elle baisse.</p>' : ''}
-      <p class="muted small">${seriesState.era === 'recente' ? 'Méga-Évolution, Écarlate et Violet, Épée et Bouclier' : 'Jusqu\'à Soleil et Lune'}, notées entre elles · prix du ${frDate(String(data.updated).slice(0, 10))} · touche une ligne pour le détail.</p>
+      ${seriesState.sort === 'dyn' ? `<p class="small">Hausse récente : prix des dernières semaines comparés à ceux du mois (booster, display et cartes phares). En vert, l'extension monte ; en rouge, elle baisse.${recent ? '' : ' Avant 2020, elle repose sur très peu de ventes : indicative seulement, elle ne compte pas dans la note.'}</p>` : ''}
+      <p class="muted small">${SERIES_ERA_TEXT[seriesState.era]}, notées entre elles (${all.length} extensions) · prix du ${frDate(String(data.updated).slice(0, 10))} · touche une ligne pour le détail. « Ma collection » : touche à nouveau pour tout revoir.</p>
       </details>
       ${list.length ? `<ul class="series">${list.map(row).join('')}</ul>` : '<p class="muted">Aucune extension de cette époque dans ta collection.</p>'}
       <details class="howto"><summary>Comment la note est calculée</summary>
-        <p class="small">Trois critères, tirés chaque jour du guide de prix public de Cardmarket. Chacun est classé de 0 à 100 parmi les extensions de la même époque, et la note est la moyenne des trois rangs :</p>
+        <p class="small">Critères tirés chaque jour du guide de prix public de Cardmarket. Chacun est classé de 0 à 100 parmi les extensions de la même époque (récentes, 2011-2019, avant 2011), et la note est la moyenne des rangs :</p>
         <ul class="small">
           <li><b>Prix du booster</b> : prix moyen de vente d'un booster à l'unité. Plus il est haut, plus l'extension est cotée, mais moins elle a de marge de hausse.</li>
           <li><b>Cartes phares</b> : valeur des 10 cartes les plus chères (moyenne des ventes sur 30 jours). Elle mesure la demande pour les cartes de l'extension.</li>
-          <li><b>Hausse récente</b> : évolution des prix des dernières semaines du booster et du display (prix du jour comparé à la médiane des 30 derniers jours) et des cartes phares (moyenne 7 jours comparée à la moyenne 30 jours).</li>
+          <li><b>Hausse récente</b> : valeur médiane de trois évolutions. Le booster et le display : prix du jour comparé à la médiane des 30 derniers jours, compté seulement si la tendance Cardmarket va dans le même sens. Les cartes phares : évolution médiane des 10 cartes, moyenne 7 jours comparée à la moyenne 30 jours. Une carte ou une vente isolée ne fausse donc pas le résultat. Avant 2020, trop peu de ventes : elle est affichée mais ne compte pas dans la note.</li>
         </ul>
-        <p class="small">Lettres : S pour les 10 % les mieux notées, A jusqu'à 30 %, B jusqu'à 65 %, C pour les autres. Le rang de chaque critère est indiqué dans le détail de chaque extension. ● : extension présente dans ta collection.</p>
+        <p class="small">Lettres : S pour les 10 % les mieux notées, A jusqu'à 30 %, B jusqu'à 65 %, C pour les autres. ● : extension présente dans ta collection.</p>
         <p class="small muted">Limites : Cardmarket mélange toutes les langues dans le prix d'un produit scellé, et ne publie pas l'historique au-delà de 30 jours. C'est un indicateur du marché, pas une prédiction : une extension qui monte peut redescendre, notamment en cas de réimpression.</p>
       </details>`;
     el.querySelectorAll('#s-era button').forEach((b) => b.addEventListener('click', () => { seriesState.era = b.dataset.era; draw(); }));
-    el.querySelectorAll('#s-mine button').forEach((b) => b.addEventListener('click', () => { seriesState.mine = !!b.dataset.mine; draw(); }));
+    el.querySelector('#s-mine button').addEventListener('click', () => { seriesState.mine = !seriesState.mine; draw(); });
     el.querySelector('#s-sort').addEventListener('change', (e) => { seriesState.sort = e.target.value; draw(); });
   };
+  // Souhait ajouté ou retiré depuis le détail d'une extension
+  el.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-wcm]');
+    if (!b) return;
+    e.preventDefault();
+    b.disabled = true;
+    const id = Number(b.dataset.wcm), cur = wishedCm(id);
+    if (cur) {
+      const { error } = await sb.from('wishlist').delete().eq('id', cur.id);
+      if (error) { b.disabled = false; return toast('Erreur : ' + error.message); }
+      wishes = wishes.filter((w) => w !== cur);
+      toast('Retiré de tes souhaits');
+    } else {
+      const p = cat.byId.get(id);
+      const { data: w, error } = await sb.from('wishlist').insert({ kind: 'scelle', name: p.fr, cardmarket_id: p.id, set_name: p.set || null, language: 'FR', target_price: null, notes: null }).select('*').single();
+      if (error) { b.disabled = false; return toast('Erreur : ' + error.message); }
+      wishes.unshift(w);
+      toast('Ajouté à tes souhaits');
+    }
+    b.outerHTML = wishBtn(id);
+  });
   draw();
 }
 

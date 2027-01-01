@@ -532,3 +532,9 @@ details.howto { margin: 14px 0; }
 details.sexpl { margin: 2px 0 4px; }
 details.sexpl summary { cursor: pointer; padding: 4px 0; }
 details.sexpl p { margin: 4px 0; }
+.serie .sprods { display: flex; flex-direction: column; gap: 4px; margin: 4px 0; }
+.serie .sprod { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: center; }
+.serie .sprod .pn { min-width: 0; line-height: 1.25; }
+.serie .sprod .wishbtn { padding: 0; font-size: .75rem; }
+.serie .sprod a { white-space: nowrap; }
+.serie .sprod a, .serie .sprod .wishbtn { padding: 2px 0; border: 0; min-height: 0; font-size: .75rem; }
