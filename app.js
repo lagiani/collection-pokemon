@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 143;
+const APP_VERSION = 144;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -978,8 +978,8 @@ function showTodo(items) {
   if (todoSort === 'valeur') list.sort((a, b) => worth(b.i) - worth(a.i));
   const notes = new Map(list.map((x) => [x.i.id, x.m.map(([, t]) => t).join(' · ')]));
   el.innerHTML = `
-    <div class="seg sub" id="todofilter">${[['', 'Tout', all.length], ...Object.entries(MISSING).filter(([k]) => counts[k]).map(([k, l]) => [k, l, counts[k]])].map(([k, l, n]) => `<button data-f="${k}" aria-pressed="${todoFilter === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>
-    <div class="seg sub" id="todosort"><button data-s="valeur" aria-pressed="${todoSort === 'valeur'}">Plus chers d'abord</button><button data-s="ajout" aria-pressed="${todoSort === 'ajout'}">Ordre d'ajout</button></div>
+    <div class="seg" id="todofilter">${[['', 'Tout', all.length], ...Object.entries(MISSING).filter(([k]) => counts[k]).map(([k, l]) => [k, l, counts[k]])].map(([k, l, n]) => `<button data-f="${k}" aria-pressed="${todoFilter === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>
+    <div class="seg" id="todosort"><button data-s="valeur" aria-pressed="${todoSort === 'valeur'}">Plus chers d'abord</button><button data-s="ajout" aria-pressed="${todoSort === 'ajout'}">Ordre d'ajout</button></div>
     ${itemList(list.map((x) => x.i), (i) => notes.get(i.id))}`;
   selectable(el, () => list.map((x) => x.i));
   el.querySelector('#todosort').addEventListener('click', (e) => {
