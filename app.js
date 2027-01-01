@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 144;
+const APP_VERSION = 145;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -672,7 +672,8 @@ async function viewDashboard() {
       <a class="tile" href="#/vendeurs" title="Plus-value latente sur les éléments dont tu as saisi le prix d'achat, frais inclus, coût des produits scellés ouverts compris ; détail par vendeur">
         <div class="label">Plus-value ›</div>
         <div class="val ${cost > 0 ? (gain >= 0 ? 'up' : 'down') : ''}">${cost > 0 ? signed0(gain) : '—'}</div>
-        <div class="sub">${cost > 0 ? `payé ${eur0(cost)}` : 'aucun prix d\'achat'}</div></a>
+        <div class="sub">${cost > 0 ? `payé ${eur0(cost)}` : 'aucun prix d\'achat'}</div>
+        ${cost > 0 && total > 0 && costCovered / total < 0.995 ? `<div class="sub" title="Part de la valeur de la collection dont le prix d'achat est connu : le reste n'entre pas dans la plus-value">sur ${Math.round((costCovered / total) * 100)} % valeur</div>` : ''}</a>
       ${sold.length ? `<a class="tile" href="#/catalogue/vendus" title="Ventes : montant net ; plus-value réalisée sur celles dont tu as saisi le prix d'achat">
         <div class="label">Ventes ›</div>
         <div class="val ${soldCosted.length ? (realized >= 0 ? 'up' : 'down') : ''}">${soldCosted.length ? signed0(realized) : eur0(sold.reduce((t, i) => t + proceedsOf(i), 0))}</div>

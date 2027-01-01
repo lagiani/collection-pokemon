@@ -3,6 +3,8 @@
 //   On ne notifie que les nouvelles alertes du jour, pas celles déjà signalées la veille.
 // - Liste de souhaits : un souhait qui passe à son prix cible ou en dessous. La colonne wishlist.notified
 //   (bloc 10 du schéma) évite de le répéter chaque jour ; elle repasse à faux si le prix remonte.
+// - Note des séries (data/series.json) : une extension de ma collection qui change de lettre (S, A, B, C)
+//   depuis la version du dépôt au début du relevé ; relancer le relevé le même jour ne répète rien.
 // - Prix Cardmarket suspects écartés par le relevé (update-prices.js, fichier prix-suspects.json).
 // - Le 1er du mois : cartes gradées dont la valeur, saisie à la main, a plus de 3 mois (ou sans valeur),
 //   et un résumé mensuel séparé : valeur de la collection, variation due aux prix sur 30 jours, plus forte hausse et baisse.
@@ -10,6 +12,7 @@
 // Le nom du « sujet » ntfy sert de mot de passe : il vient du secret GitHub NTFY_TOPIC, jamais du dépôt public.
 
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { pickPrice, fetchCard, movesAt, isAlert, ALERT, round2 } from '../prix.js';
 import { fetchRetry } from './net.js';
 
@@ -49,7 +52,7 @@ const lines = [];
 
 // 1. Alertes de variation
 const [all, hist] = await Promise.all([
-  selectAll('items?select=id,name,language,quantity,price_adjust,sold_date,opened_date,category,grader,grade&order=created_at'),
+  selectAll('items?select=id,name,language,quantity,price_adjust,sold_date,opened_date,category,grader,grade,tcgdex_id,cardmarket_id&order=created_at'),
   selectAll('price_history?select=item_id,date,value,source&order=id'),
 ]);
 // Scellés ouverts : hors collection, pas d'alerte
@@ -66,6 +69,26 @@ try {
     lines.push(`🧐 Prix ignoré : ${x.name}, vente isolée à ${eur(x.value)} (offre la moins chère ${eur(x.low)}), on garde ${eur(x.kept)}`);
   }
 } catch { /* pas de fichier : relevé non lancé ou ancien */ }
+
+// 1 ter. Note des séries : extensions de ma collection qui changent de lettre
+try {
+  const now = JSON.parse(fs.readFileSync(new URL('../data/series.json', import.meta.url)));
+  const was = JSON.parse(execFileSync('git', ['show', `${process.env.GITHUB_SHA || 'HEAD'}:data/series.json`], { encoding: 'utf8', maxBuffer: 64e6 }));
+  const before = new Map(was.sets.map((r) => [r.id, r.tier]));
+  const ofProduct = new Map();
+  for (const r of now.sets) for (const id of [r.booster?.id, r.display?.id, ...(r.products ?? [])]) if (id) ofProduct.set(id, r.id);
+  const mine = new Set();
+  for (const i of items.filter((x) => !x.sold_date)) {
+    if (i.category !== 'scelle' && i.tcgdex_id) mine.add(i.tcgdex_id.slice(0, i.tcgdex_id.lastIndexOf('-')));
+    else if (i.category === 'scelle' && i.cardmarket_id) mine.add(ofProduct.get(Number(i.cardmarket_id)));
+  }
+  const rank = { S: 4, A: 3, B: 2, C: 1 };
+  const changed = now.sets.filter((r) => mine.has(r.id) && before.has(r.id) && before.get(r.id) !== r.tier);
+  for (const r of changed) lines.push(`${rank[r.tier] > rank[before.get(r.id)] ? '⬆️' : '⬇️'} Note des séries : ${r.name} passe de ${before.get(r.id)} à ${r.tier} (${r.score}/100)`);
+  console.log(`Séries : ${changed.length} extension(s) de la collection ont changé de note.`);
+} catch (e) {
+  console.log(`Note des séries non comparée (${e.message.split('\n')[0]})`);
+}
 
 // 2. Liste de souhaits
 let wishes = [];
