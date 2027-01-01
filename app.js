@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 140;
+const APP_VERSION = 141;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -1620,10 +1620,21 @@ async function viewSets() {
     .sort((a, b) => b.group - a.group || b.pct - a.pct || b.have - a.have);
   const el = document.getElementById('sets');
   if (!el) return;
+  // Sets presque finis : au moins SETS_NEAR %, pas encore complets, du plus avancé au moins avancé
+  const near = entries.filter((e) => e.pct >= SETS_NEAR && e.pct < 100).sort((a, b) => b.pct - a.pct || (a.total - a.have) - (b.total - b.have));
+  const drawList = () => (setsNear
+    ? (near.length ? near.map((e) => setTile({ ...e, missing: e.total - e.have }, logos)).join('') : `<p class="muted small">Aucun set complété à ${SETS_NEAR} % ou plus pour l'instant.</p>`)
+    : entries.map((e) => setTile(e, logos)).join(''));
   el.innerHTML = `
-    <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
-    <div class="seg sub" id="setsview"><button data-v="" aria-pressed="${!setsRows()}">Tuiles</button><button data-v="rows" aria-pressed="${setsRows()}">Liste</button></div>
-    <div class="settiles${setsRows() ? ' rows' : ''}">${entries.map((e) => setTile(e, logos)).join('')}</div>
+    <div class="sfilters">
+      <div class="seg" id="setsview"><button data-v="" aria-pressed="${!setsRows()}">Tuiles</button><button data-v="rows" aria-pressed="${setsRows()}">Liste</button></div>
+      <div class="seg" id="setsnear"><button aria-pressed="${setsNear}">Presque finis (${near.length})</button></div>
+    </div>
+    <details class="sexpl"><summary class="small muted">Explications</summary>
+      <p class="muted small">Une carte compte une fois, quelles que soient sa variante (normale, reverse…) et sa quantité. Les cartes gradées reliées à une fiche comptent aussi.</p>
+      <p class="muted small">« Presque finis » : sets complétés à au moins ${SETS_NEAR} % mais pas encore finis, du plus avancé au moins avancé, avec le nombre de cartes qui manquent. Touche à nouveau le bouton pour tout revoir.</p>
+    </details>
+    <div class="settiles${setsRows() ? ' rows' : ''}" id="setslist">${drawList()}</div>
     <h2>Promos anglaises</h2>
     <p class="muted small">Promos sorties seulement en anglais, sans version française. Elles ne comptent dans aucune extension ni dans les totaux.</p>
     <div class="settiles${setsRows() ? ' rows' : ''}" id="enpromos">${skRep(6, () => skBox('150px'))}</div>
@@ -1635,6 +1646,11 @@ async function viewSets() {
     try { localStorage.setItem('sets-view', b.dataset.v); } catch { /* stockage indisponible */ }
     el.querySelectorAll('#setsview button').forEach((x) => x.setAttribute('aria-pressed', x === b));
     el.querySelectorAll('.settiles').forEach((x) => x.classList.toggle('rows', !!b.dataset.v));
+  });
+  el.querySelector('#setsnear button').addEventListener('click', (ev) => {
+    setsNear = !setsNear;
+    ev.currentTarget.setAttribute('aria-pressed', setsNear);
+    el.querySelector('#setslist').innerHTML = drawList();
   });
   // Promos anglaises : chargées après, sans retarder les extensions
   const promo = (await Promise.allSettled(Object.keys(EN_PROMOS).map((b) => getSet(`en-${b}`))))
@@ -1756,6 +1772,9 @@ async function viewSeries() {
   draw();
 }
 
+// Filtre « Presque finis » de la page Sets (seuil en %)
+const SETS_NEAR = 50;
+let setsNear = false;
 const setsRows = () => { try { return localStorage.getItem('sets-view') === 'rows'; } catch { return false; } };
 function setTile(e, logos) {
   return `<a class="settile${e.pct >= 100 ? ' done' : ''}" href="#/set/${encodeURIComponent(e.key)}" title="${esc(e.name)}${e.sub ? ` (${esc(e.sub)})` : ''} : ${e.have} / ${e.total} cartes">
@@ -1763,7 +1782,7 @@ function setTile(e, logos) {
       <div class="setname">${esc(e.name)}</div>
       <div class="pct">${fmtPct(e.pct)}</div>
       <div class="bar" role="img" aria-label="${fmtPct(e.pct)} acquis"><span style="width:${e.pct.toFixed(2)}%"></span></div>
-      <div class="cnt small muted">${e.have} / ${e.total}</div></a>`;
+      <div class="cnt small muted">${e.have} / ${e.total}${e.missing ? ` · manque ${e.missing}` : ''}</div></a>`;
 }
 
 // Fiches détaillées des cartes d'un set (variantes et prix), gardées 12 h sur le téléphone.
