@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 138;
+const APP_VERSION = 139;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -956,6 +956,8 @@ function missingOf(i) {
   return m;
 }
 let todoFilter = '';
+// Ordre de la page À compléter : les plus chers d'abord (ils pèsent le plus dans la plus-value), ou les derniers ajoutés
+let todoSort = 'valeur';
 const todoCount = (items) => items.filter((i) => missingOf(i).length).length;
 async function viewTodo() {
   const [all] = await Promise.all([loadItems(), getSealedCatalog().catch(() => null)]);
@@ -971,12 +973,22 @@ function showTodo(items) {
   const all = items.map((i) => ({ i, m: missingOf(i) })).filter((x) => x.m.length);
   if (!all.length) { el.innerHTML = '<p class="muted">Rien à compléter : tout est renseigné.</p>'; return; }
   const counts = Object.fromEntries(Object.keys(MISSING).map((k) => [k, all.filter((x) => x.m.some(([c]) => c === k)).length]));
+  const worth = (i) => (i.current ? Number(i.current.value) * i.quantity : -1);
   const list = all.filter((x) => !todoFilter || x.m.some(([c]) => c === todoFilter));
+  if (todoSort === 'valeur') list.sort((a, b) => worth(b.i) - worth(a.i));
   const notes = new Map(list.map((x) => [x.i.id, x.m.map(([, t]) => t).join(' · ')]));
   el.innerHTML = `
     <div class="seg sub" id="todofilter">${[['', 'Tout', all.length], ...Object.entries(MISSING).filter(([k]) => counts[k]).map(([k, l]) => [k, l, counts[k]])].map(([k, l, n]) => `<button data-f="${k}" aria-pressed="${todoFilter === k}">${l} <span class="n">${n}</span></button>`).join('')}</div>
+    <div class="seg sub" id="todosort"><button data-s="valeur" aria-pressed="${todoSort === 'valeur'}">Plus chers d'abord</button><button data-s="ajout" aria-pressed="${todoSort === 'ajout'}">Ordre d'ajout</button></div>
     ${itemList(list.map((x) => x.i), (i) => notes.get(i.id))}`;
   selectable(el, () => list.map((x) => x.i));
+  el.querySelector('#todosort').addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    todoSort = b.dataset.s;
+    showTodo(items);
+    hydrateThumbs();
+  });
   el.querySelector('#todofilter').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
@@ -3061,7 +3073,7 @@ async function showOppSummary() {
     const cards = deals?.cards?.length ?? 0;
     if (!document.body.contains(el)) return;
     el.querySelector('.val').textContent = sealed + cards;
-    el.querySelector('.sub').textContent = `${sealed} sc. · ${cards} cartes`;
+    el.querySelector('.sub').textContent = `${sealed} sc. · ${cards} c.`;
     el.title = `${sealed} produits scellés et ${cards} cartes sous leur prix habituel`;
   } catch {
     el.querySelector('.val').textContent = '—';

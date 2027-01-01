@@ -7,7 +7,7 @@ import { pickPrice, pickGuidePrice, suspectGuidePrice, fetchCard } from '../prix
 import fs from 'node:fs';
 import { downloadPriceGuide } from './build-sealed.js';
 import { fetchPsaPrices, usdPerEur, isPsa } from './psa.js';
-import { fetchRetry } from './net.js';
+import { fetchRetry, fetchJson } from './net.js';
 
 const URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -208,6 +208,42 @@ try {
   }
   console.log(`${filled} produit(s) scellé(s) sans extension complété(s) d'après Cardmarket (${noSet.length - filled} sans correspondance).`);
 } catch (e) { console.log(`Extensions du scellé non complétées : ${e.message}`); }
+// Cartes sans image enregistrée (TCGdex n'en a pas pour certaines promos et éditions spéciales) : image officielle
+// de TCGplayer, trouvée par le lien de la fiche TCGdex, sinon par la série et le numéro (tcgcsv.com, miroir public de TCGplayer).
+// Sans cela, l'application affiche une image de secours : la même carte dans une autre édition.
+try {
+  const noImg = await selectAll('items?select=id,tcgdex_id&category=in.(carte,gradee)&tcgdex_id=not.is.null&image_url=is.null&photo_path=is.null&order=id');
+  const tpImg = (id) => `https://tcgplayer-cdn.tcgplayer.com/product/${id}_in_400x400.jpg`;
+  let groups = null;
+  const byGroup = new Map();
+  const viaNumber = async (id) => {
+    const en = await fetchJson(`https://api.tcgdex.net/v2/en/cards/${encodeURIComponent(id)}`).catch(() => null);
+    const set = en?.set?.name, num = String(en?.localId ?? '').replace(/^0+(?=\d)/, '');
+    if (!set || !num) return null;
+    groups ??= (await fetchJson('https://tcgcsv.com/tcgplayer/3/groups', { headers: { 'User-Agent': 'collection-pokemon' } })).results;
+    const low = set.toLowerCase();
+    const g = groups.find((x) => x.name.toLowerCase() === low) ?? groups.find((x) => x.name.toLowerCase().endsWith(`: ${low}`) || x.name.toLowerCase().endsWith(` - ${low}`));
+    if (!g) return null;
+    if (!byGroup.has(g.groupId)) byGroup.set(g.groupId, (await fetchJson(`https://tcgcsv.com/tcgplayer/3/${g.groupId}/products`, { headers: { 'User-Agent': 'collection-pokemon' } })).results);
+    const hits = byGroup.get(g.groupId).filter((p) => {
+      const n = (p.extendedData ?? []).find((e) => e.name === 'Number')?.value;
+      return n && String(n).split('/')[0].replace(/^0+(?=\d)/, '').toLowerCase() === num.toLowerCase();
+    });
+    return hits.length === 1 ? tpImg(hits[0].productId) : null; // plusieurs cartes au même numéro : ambigu, rien
+  };
+  let filled = 0;
+  for (const id of [...new Set(noImg.map((i) => i.tcgdex_id))].slice(0, 80)) {
+    const card = await fetchCard(id, []).catch(() => null);
+    const tp = (card?.variants_detailed ?? []).map((v) => v.thirdParty?.tcgplayer).find(Number.isInteger);
+    const url = card?.image ?? (tp ? tpImg(tp) : await viaNumber(id).catch(() => null));
+    if (!url) continue;
+    const res = await fetch(`${URL}/rest/v1/items?tcgdex_id=eq.${encodeURIComponent(id)}&image_url=is.null&photo_path=is.null`, {
+      method: 'PATCH', headers: { ...headers, Prefer: 'return=minimal' }, body: JSON.stringify({ image_url: url }),
+    });
+    if (res.ok) filled++;
+  }
+  console.log(`Images : ${filled} fiche(s) de carte complétée(s) sur ${new Set(noImg.map((i) => i.tcgdex_id)).size} sans image.`);
+} catch (e) { console.log(`Images des cartes non complétées : ${e.message}`); }
 // Lu par notify.js (même job GitHub Actions)
 fs.writeFileSync('prix-suspects.json', JSON.stringify(suspects));
 console.log(`${withoutPrice} cartes sans prix Cardmarket dans TCGdex.`);
