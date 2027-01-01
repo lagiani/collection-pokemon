@@ -447,3 +447,18 @@ details.datasec > summary::-webkit-details-marker { display: none; }
 details.datasec > summary::after { content: '▾'; font-size: 1rem; opacity: .6; transition: transform .2s; }
 details.datasec[open] > summary::after { transform: rotate(180deg); }
 details.datasec[open] > summary { margin-bottom: 8px; }
+
+/* Séries : note du marché */
+.series { list-style: none; margin: 8px 0; padding: 0; }
+.serie a { display: grid; grid-template-columns: 34px 56px 1fr auto; gap: 10px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
+.serie .tier { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; font-weight: 800; font-size: 1.1rem; color: #111; }
+.tier.tS { background: #f5c542; } .tier.tA { background: #5cc17c; } .tier.tB { background: #6f9cff; } .tier.tC { background: #8b8f98; }
+.serie .slogo img { max-width: 56px; max-height: 32px; object-fit: contain; }
+.serie .sinfo { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.serie .sinfo b { font-size: .95rem; }
+.serie .have { color: var(--accent); }
+.serie .sscore { font-weight: 700; font-size: 1.05rem; text-align: right; }
+.serie .sscore small { font-weight: 400; color: var(--ink-2); font-size: .7rem; }
+.sfilters { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; margin: 10px 0 4px; }
+details.howto { margin: 14px 0; }
+.serie .slogo .setlogo { margin: 0; }

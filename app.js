@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 130;
+const APP_VERSION = 131;
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
@@ -386,6 +386,7 @@ const routes = {
   donnees: viewData,
   souhaits: viewWishlist,
   opportunites: viewOpportunities,
+  series: viewSeries,
   vendeurs: viewSellers,
   acompleter: viewTodo,
   lot: viewBulk,
@@ -509,7 +510,7 @@ function skeleton(kind) {
   }[kind] ?? '';
   return `<div class="skel" aria-busy="true"><span class="sr">Chargement…</span>${inner}</div>`;
 }
-const SK_ROUTE = { recherche: 'list', '': 'dash', catalogue: 'grid', item: 'item', sets: 'sets', set: 'grid', opportunites: 'list', souhaits: 'list', acompleter: 'list', vendeurs: 'list' };
+const SK_ROUTE = { recherche: 'list', '': 'dash', catalogue: 'grid', item: 'item', sets: 'sets', set: 'grid', opportunites: 'list', series: 'list', souhaits: 'list', acompleter: 'list', vendeurs: 'list' };
 
 async function route(keepScroll = false) {
   if (!user) return viewLogin();
@@ -520,7 +521,7 @@ async function route(keepScroll = false) {
   const skTimer = keepScroll === true ? null : setTimeout(() => {
     if (app.firstElementChild === before) app.innerHTML = skeleton(SK_ROUTE[name] ?? 'list');
   }, 150);
-  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter', 'opportunites'].includes(name) ? '' : name === 'lot' ? 'catalogue' : name === 'assurance' ? 'donnees' : name)));
+  document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.route === (name === 'set' ? 'sets' : ['souhaits', 'vendeurs', 'acompleter', 'opportunites', 'series'].includes(name) ? '' : name === 'lot' ? 'catalogue' : name === 'assurance' ? 'donnees' : name)));
   const view = routes[name] ?? viewDashboard;
   try {
     await view(arg ? decodeURIComponent(arg) : undefined);
@@ -688,6 +689,10 @@ async function viewDashboard() {
         <div class="label">Opportunités ›</div>
         <div class="val">…</div>
         <div class="sub">&nbsp;</div></a>
+      <a class="tile" href="#/series" title="Note S / A / B / C de chaque extension, calculée chaque jour sur les prix Cardmarket">
+        <div class="label">Séries ›</div>
+        <div class="val">S → C</div>
+        <div class="sub">note du marché</div></a>
       <a class="tile" href="#" id="vartile" title="Variations de plus de ${ALERT.pct} % en ${ALERT.days} jours : touche pour afficher la liste">
         <div class="label">Variations ›</div>
         <div class="val">…</div>
@@ -1616,6 +1621,73 @@ async function viewSets() {
   const box = document.getElementById('enpromos');
   if (box) box.innerHTML = promo.length ? promo.map((s) => setTile({ key: s.id, name: s.name, sets: [s], ...setStats([s], owned) }, logos)).join('')
     : '<p class="muted small">Promos anglaises indisponibles pour l\'instant (TCGdex ne répond pas).</p>';
+}
+
+// ---------------------------------------------------------------------------
+// Séries : note S / A / B / C de chaque extension (data/series.json, calculée chaque jour sur les prix Cardmarket)
+// ---------------------------------------------------------------------------
+const SERIES_SORT = { note: 'Note', cote: 'Prix du booster', phares: 'Cartes phares', dyn: 'Dynamique' };
+const seriesState = { era: 'recente', mine: false, sort: 'note' };
+// Prix du marché (pas ceux de la collection) : affichés même en mode discret
+const mkt = (n, dec = 2) => (n == null ? '—' : Number(n).toLocaleString('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: n >= 100 ? 0 : dec }));
+const pctMove = (n) => (n == null ? '—' : `${n > 0 ? '+' : ''}${n.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %`);
+async function viewSeries() {
+  app.innerHTML = `<h2>Séries : note du marché</h2><div id="series">${skeleton('list')}</div>`;
+  const [data, items, cat, logos] = await Promise.all([
+    fetch('data/series.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => null),
+    loadItems(), getSealedCatalog().catch(() => null), getSetLogos().catch(() => ({})),
+  ]);
+  const el = document.getElementById('series');
+  if (!el) return;
+  if (!data?.sets?.length) { el.innerHTML = '<p class="muted">Notes indisponibles pour l\'instant : elles sont calculées chaque matin avec le relevé des prix.</p>'; return; }
+  // Ma collection par extension : cartes reliées à TCGdex, scellé du catalogue Cardmarket (hors éditions asiatiques)
+  const mine = new Map();
+  const add = (set, k, q) => { if (!set) return; const m = mine.get(set) ?? { cartes: 0, scelle: 0 }; m[k] += q; mine.set(set, m); };
+  for (const i of items.filter((x) => !isOut(x))) {
+    if (i.category !== 'scelle' && i.tcgdex_id) add(setIdOf(i.tcgdex_id), 'cartes', i.quantity);
+    else if (i.category === 'scelle' && i.cardmarket_id && !['JP', 'CN', 'KR'].includes(i.language)) add(cat?.byId.get(Number(i.cardmarket_id))?.setId, 'scelle', i.quantity);
+  }
+  const sorters = { note: (r) => r.score, cote: (r) => r.booster.price, phares: (r) => r.topValue, dyn: (r) => r.trend ?? -1e9 };
+  const draw = () => {
+    const all = data.sets.filter((r) => r.era === seriesState.era);
+    const list = all.filter((r) => !seriesState.mine || mine.has(r.id)).sort((a, b) => sorters[seriesState.sort](b) - sorters[seriesState.sort](a));
+    const count = (era) => data.sets.filter((r) => r.era === era).length;
+    const row = (r) => {
+      const m = mine.get(r.id);
+      const have = m ? [m.cartes && `${m.cartes} carte${m.cartes > 1 ? 's' : ''}`, m.scelle && `${m.scelle} scellé${m.scelle > 1 ? 's' : ''}`].filter(Boolean).join(', ') : '';
+      return `<li class="serie"><a href="#/set/${encodeURIComponent(r.id)}">
+        <span class="tier t${r.tier}" title="Note ${r.tier} : ${r.score} / 100">${r.tier}</span>
+        <span class="slogo">${logoImg(logos[r.id], 'setlogo')}</span>
+        <span class="sinfo"><b>${esc(r.name)}</b>${r.serie ? ` <span class="muted small">${esc(r.serie)}</span>` : ''}
+          <span class="small">Booster ${mkt(r.booster.price)}${r.display ? ` · Display ${mkt(r.display.price)}` : ''} · Phares ${mkt(r.topValue, 0)} · <span class="${r.trend > 0 ? 'up' : r.trend < 0 ? 'down' : ''}">${pctMove(r.trend)}</span></span>
+          <span class="small muted">${r.top.map(([n, v]) => `${esc(n)} ${mkt(v, 0)}`).join(' · ')}</span>
+          <span class="small muted">Rangs : booster ${r.ranks[0]} · cartes phares ${r.ranks[1]} · dynamique ${r.ranks[2]}</span>
+          ${have ? `<span class="small have">Dans ta collection : ${have}</span>` : ''}</span>
+        <span class="sscore">${r.score}<small>/100</small></span></a></li>`;
+    };
+    el.innerHTML = `
+      <div class="seg" id="s-era"><button data-era="recente" aria-pressed="${seriesState.era === 'recente'}">Récentes (${count('recente')})</button><button data-era="ancienne" aria-pressed="${seriesState.era === 'ancienne'}">Anciennes (${count('ancienne')})</button></div>
+      <div class="sfilters">
+        <div class="seg" id="s-mine"><button data-mine="" aria-pressed="${!seriesState.mine}">Toutes</button><button data-mine="1" aria-pressed="${seriesState.mine}">Ma collection (${all.filter((r) => mine.has(r.id)).length})</button></div>
+        <select id="s-sort" aria-label="Trier">${Object.entries(SERIES_SORT).map(([k, v]) => `<option value="${k}"${k === seriesState.sort ? ' selected' : ''}>Trier : ${v}</option>`).join('')}</select>
+      </div>
+      <p class="muted small">${seriesState.era === 'recente' ? 'Méga-Évolution, Écarlate et Violet, Épée et Bouclier' : 'Extensions jusqu\'à Soleil et Lune'} : chaque extension est notée par rapport aux autres de la même époque. Prix Cardmarket du ${frDate(String(data.updated).slice(0, 10))}.</p>
+      ${list.length ? `<ul class="series">${list.map(row).join('')}</ul>` : '<p class="muted">Aucune extension de cette époque dans ta collection.</p>'}
+      <details class="howto"><summary>Comment la note est calculée</summary>
+        <p class="small">Trois critères, tirés chaque jour du guide de prix public de Cardmarket. Chacun est classé de 0 à 100 parmi les extensions de la même époque, et la note est la moyenne des trois rangs :</p>
+        <ul class="small">
+          <li><b>Prix du booster</b> : prix moyen de vente d'un booster à l'unité. Plus il est haut, plus l'extension est cotée, mais moins elle a de marge de hausse.</li>
+          <li><b>Cartes phares</b> : valeur des 10 cartes les plus chères (moyenne des ventes sur 30 jours). Elle mesure la demande pour les cartes de l'extension.</li>
+          <li><b>Dynamique</b> : évolution récente du booster et du display (prix du jour comparé à la médiane des 30 derniers jours) et des cartes phares (moyenne 7 jours comparée à la moyenne 30 jours).</li>
+        </ul>
+        <p class="small">Lettres : S pour les 10 % les mieux notées, A jusqu'à 30 %, B jusqu'à 65 %, C pour les autres. Le rang de chaque critère est indiqué sous chaque extension.</p>
+        <p class="small muted">Limites : Cardmarket mélange toutes les langues dans le prix d'un produit scellé, et ne publie pas l'historique au-delà de 30 jours. C'est un indicateur du marché, pas une prédiction : une extension qui monte peut redescendre, notamment en cas de réimpression.</p>
+      </details>`;
+    el.querySelectorAll('#s-era button').forEach((b) => b.addEventListener('click', () => { seriesState.era = b.dataset.era; draw(); }));
+    el.querySelectorAll('#s-mine button').forEach((b) => b.addEventListener('click', () => { seriesState.mine = !!b.dataset.mine; draw(); }));
+    el.querySelector('#s-sort').addEventListener('change', (e) => { seriesState.sort = e.target.value; draw(); });
+  };
+  draw();
 }
 
 function setTile(e, logos) {

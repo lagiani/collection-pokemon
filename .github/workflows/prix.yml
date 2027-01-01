@@ -43,12 +43,18 @@ jobs:
         continue-on-error: true
         run: node scripts/build-set-logos.js
 
+      # Note S / A / B / C de chaque extension (page Séries), d'après le catalogue du jour
+      - name: Mettre à jour la note des séries
+        id: series
+        continue-on-error: true
+        run: node scripts/build-series.js
+
       - name: Publier le catalogue
-        if: steps.catalogue.outcome == 'success' || steps.logos.outcome == 'success' || steps.cartes.outcome == 'success'
+        if: steps.catalogue.outcome == 'success' || steps.logos.outcome == 'success' || steps.cartes.outcome == 'success' || steps.series.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/scelle.json data/set-logos.json data/cartes-decotes.json data/cartes-correspondances.json
+          git add data/scelle.json data/set-logos.json data/cartes-decotes.json data/cartes-correspondances.json data/series.json
           if ! git diff --cached --quiet; then
             git commit -m "Catalogue du scellé : prix du $(date +%F)"
             git push
