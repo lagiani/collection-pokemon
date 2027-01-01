@@ -448,6 +448,62 @@ details.datasec > summary::after { content: '▾'; font-size: 1rem; opacity: .6;
 details.datasec[open] > summary::after { transform: rotate(180deg); }
 details.datasec[open] > summary { margin-bottom: 8px; }
 
+/* Séries : note du marché (lignes compactes, détail dépliable) */
+.series { list-style: none; margin: 6px 0; padding: 0; }
+.serie summary { display: grid; grid-template-columns: 24px 44px 1fr auto; gap: 8px; align-items: center; padding: 6px 2px; border-bottom: 1px solid var(--line); list-style: none; cursor: pointer; }
+.serie summary::-webkit-details-marker { display: none; }
+.serie .tier { width: 24px; height: 24px; border-radius: 6px; display: grid; place-items: center; font-weight: 800; font-size: .85rem; color: #111; }
+.tier.tS { background: #f5c542; } .tier.tA { background: #5cc17c; } .tier.tB { background: #6f9cff; } .tier.tC { background: #8b8f98; }
+.serie .slogo .setlogo { max-width: 44px; max-height: 24px; object-fit: contain; margin: 0; }
+.serie .sinfo { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.serie .sname { font-weight: 700; font-size: .84rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.serie .sline { font-size: .7rem; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.serie .have { color: var(--accent); }
+.serie .sscore { font-weight: 700; font-size: .9rem; min-width: 24px; text-align: right; }
+.serie .sdetail { display: flex; flex-direction: column; gap: 3px; padding: 6px 4px 10px 32px; border-bottom: 1px solid var(--line); }
+.sfilters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; }
+.sfilters .seg button { padding: 4px 10px; font-size: .78rem; }
+#s-sort { padding: 6px 10px; font-size: .85rem; margin: 4px 0; }
+details.howto { margin: 10px 0 6px; }
+details.howto summary { cursor: pointer; list-style: none; }
+details.howto summary::-webkit-details-marker { display: none; }
+details.howto[open] summary { margin-bottom: 4px; }
+details.howto p { margin: 0; }
+/* Ce qui bouge en tuiles */
+#movetiles .val { font-size: 1rem; }
+details.astile > summary { display: none; }
+details.astile:not([open]) { display: none; }
+/* Recherche : ajouter / souhait */
+.results .rtile { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 6px; display: flex; flex-direction: column; }
+.results .rtile > a { border: 0; padding: 0; background: none; color: inherit; text-decoration: none; flex: 1; }
+.results .rtile .wishbtn { display: block; padding: 4px 0 0; margin-top: 4px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: .72rem; text-align: center; }
+.wishbtn.on { color: var(--up); }
+.sacts { display: flex; justify-content: space-between; gap: 10px; padding: 2px 4px 10px; font-size: .85rem; }
+.sacts a { text-decoration: none; }
+.sacts .wishbtn { color: var(--ink-2); padding: 0; }
+/* Souhaits : coût total sur une ligne, tuiles en grille serrée (3 par rangée) */
+.wishcost { justify-content: space-between; }
+.wishcost strong { font-size: 1rem; }
+.wgroup .tgrid { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.wgroup .ttile { padding: 4px; gap: 2px; }
+.wgroup .ttile .tname { font-size: .72rem; }
+.wgroup .ttile .tsub { font-size: .64rem; -webkit-line-clamp: 1; }
+.wgroup .ttile .tprice { font-size: .74rem; }
+.wgroup .ttile .tprice .tsub { display: block; }
+.wgroup .ttile .small { font-size: .66rem; }
+.wgroup .ttile .badge { font-size: .6rem; padding: 1px 5px; top: 4px; left: 4px; }
+.wgroup h3 { font-size: .95rem; margin-top: 14px; }
+/* Catalogue : plus-value sur les tuiles */
+.list.grid .gain { display: block; font-size: .68rem; font-weight: 600; line-height: 1.2; }
+
+/* Page Données : rubriques repliables, fermées par défaut */
+details.datasec { margin: 14px 0; border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); padding-bottom: 10px; }
+details.datasec > summary { cursor: pointer; list-style: none; font-size: 1.25rem; font-weight: 700; display: flex; justify-content: space-between; align-items: center; padding: 6px 0; }
+details.datasec > summary::-webkit-details-marker { display: none; }
+details.datasec > summary::after { content: '▾'; font-size: 1rem; opacity: .6; transition: transform .2s; }
+details.datasec[open] > summary::after { transform: rotate(180deg); }
+details.datasec[open] > summary { margin-bottom: 8px; }
+
 /* Séries : note du marché */
 .series { list-style: none; margin: 8px 0; padding: 0; }
 .serie a { display: grid; grid-template-columns: 34px 56px 1fr auto; gap: 10px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); color: inherit; text-decoration: none; }
@@ -470,3 +526,5 @@ details.howto { margin: 14px 0; }
 .tiles.mini .label { font-size: .66rem; }
 .tiles.mini .val { font-size: .88rem; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; }
 .tiles.mini .sub { font-size: .62rem; }
+.sfilters .seg { margin: 0; flex: none; }
+.serie .sdetail a { align-self: flex-start; white-space: nowrap; width: auto; }
