@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
-import { fetchRetry } from './net.js';
+import { fetchRetry, apiError } from './net.js';
 
 const SB_URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -33,7 +33,7 @@ async function selectAll(table, order) {
   const rows = [];
   for (let from = 0; ; from += 1000) {
     const res = await fetchRetry(`${SB_URL}/rest/v1/${table}?select=*&order=${order}`, { headers: { ...headers, Range: `${from}-${from + 999}` } });
-    if (!res.ok) throw new Error(`${table} : ${res.status} ${await res.text()}`);
+    if (!res.ok) throw new Error(`${table} : ${await apiError(res)}`);
     const batch = await res.json();
     rows.push(...batch);
     if (batch.length < 1000) return rows;

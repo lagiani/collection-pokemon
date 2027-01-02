@@ -14,7 +14,7 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pickPrice, fetchCard, movesAt, isAlert, ALERT, round2 } from '../prix.js';
-import { fetchRetry } from './net.js';
+import { fetchRetry, apiError } from './net.js';
 
 const SB_URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -37,7 +37,7 @@ async function selectAll(path) {
   const rows = [];
   for (let from = 0; ; from += 1000) {
     const res = await fetchRetry(`${SB_URL}/rest/v1/${path}`, { headers: { ...headers, Range: `${from}-${from + 999}` } });
-    if (!res.ok) throw new Error(`${path} : ${res.status} ${await res.text()}`);
+    if (!res.ok) throw new Error(`${path} : ${await apiError(res)}`);
     const batch = await res.json();
     rows.push(...batch);
     if (batch.length < 1000) return rows;

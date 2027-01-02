@@ -7,7 +7,7 @@ import { pickPrice, pickGuidePrice, suspectGuidePrice, fetchCard } from '../prix
 import fs from 'node:fs';
 import { downloadPriceGuide } from './build-sealed.js';
 import { fetchPsaPrices, usdPerEur, isPsa } from './psa.js';
-import { fetchRetry, fetchJson } from './net.js';
+import { fetchRetry, fetchJson, apiError } from './net.js';
 
 const URL = process.env.SUPABASE_URL;
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -28,7 +28,7 @@ async function selectAll(path) {
     const res = await fetchRetry(`${URL}/rest/v1/${path}`, {
       headers: { ...headers, Range: `${from}-${from + page - 1}` },
     });
-    if (!res.ok) throw new Error(`${path}: ${res.status} ${await res.text()}`);
+    if (!res.ok) throw new Error(`${path}: ${await apiError(res)}`);
     const batch = await res.json();
     rows.push(...batch);
     if (batch.length < page) return rows;
@@ -203,13 +203,21 @@ if (jumbos.length) {
 // Toutes les lignes d'un même envoi doivent avoir les mêmes colonnes (« sales » n'existe qu'après le bloc 6)
 if (rows.some((r) => 'sales' in r)) for (const r of rows) if (!('sales' in r)) r.sales = null;
 
-for (let i = 0; i < rows.length; i += 500) {
-  const res = await fetch(`${URL}/rest/v1/price_history?on_conflict=item_id,date,source`, {
-    method: 'POST',
-    headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(rows.slice(i, i + 500)),
-  });
-  if (!res.ok) throw new Error(`Écriture des prix : ${res.status} ${await res.text()}`);
+const writePrices = async (list) => {
+  for (let i = 0; i < list.length; i += 500) {
+    const res = await fetch(`${URL}/rest/v1/price_history?on_conflict=item_id,date,source`, {
+      method: 'POST',
+      headers: { ...headers, Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(list.slice(i, i + 500)),
+    });
+    if (!res.ok) throw new Error(`Écriture des prix : ${await apiError(res)}`);
+  }
+};
+// Prix TCGplayer des jumbos envoyés à part : refusés (bloc 15 du schéma non exécuté), ils ne bloquent pas les autres
+const tpRows = rows.filter((r) => r.source === 'tcgplayer');
+await writePrices(rows.filter((r) => r.source !== 'tcgplayer'));
+if (tpRows.length) {
+  try { await writePrices(tpRows); } catch (e) { console.log(`Prix des jumbos non enregistrés (bloc 15 du schéma à exécuter ?) : ${e.message}`); }
 }
 
 console.log(`${rows.length} prix modifiés enregistrés.`);
@@ -218,7 +226,7 @@ console.log(`${rows.length} prix modifiés enregistrés.`);
 // de date avec le prix Cardmarket dans la vue item_values ; on le supprime pour que le prix Cardmarket s'affiche.
 if (newlyLinked.length) {
   const res = await fetch(`${URL}/rest/v1/price_history?item_id=in.(${newlyLinked.join(',')})&date=eq.${today}&source=eq.tcgdex`, { method: 'DELETE', headers: { ...headers, Prefer: 'return=minimal' } });
-  if (!res.ok) throw new Error(`Nettoyage des prix TCGdex du jour : ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new Error(`Nettoyage des prix TCGdex du jour : ${await apiError(res)}`);
   console.log(`${newlyLinked.length} objet(s) relié(s) à Cardmarket aujourd'hui.`);
 }
 

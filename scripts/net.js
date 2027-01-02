@@ -22,3 +22,15 @@ export async function fetchJson(url, opts) {
   if (!res.ok) throw new Error(`${url} : ${res.status}`);
   return res.json();
 }
+
+// Erreur Supabase pour les journaux publics : statut, code et message seulement. Les champs « details » et « hint »
+// peuvent recopier la ligne refusée (montants, identifiants) : jamais affichés.
+export async function apiError(res) {
+  const text = await res.text().catch(() => '');
+  try {
+    const j = JSON.parse(text);
+    return `${res.status}${j.code ? ` ${j.code}` : ''}${j.message ? ` ${j.message}` : ''}`;
+  } catch {
+    return `${res.status}`;
+  }
+}
