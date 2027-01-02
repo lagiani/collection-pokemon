@@ -23,8 +23,10 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 146;
-const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé' };
+const APP_VERSION = 147;
+// Jumbo : cartes géantes (ETB, coffrets, promos). Hors sets et sans fiche TCGdex ; cotées par Cardmarket seulement
+// si elles y sont reliées (cardmarket_id, rare), sinon valeur manuelle.
+const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé', jumbo: 'Jumbo' };
 const VARIANTS = { normal: 'Normale', reverse: 'Reverse', holo: 'Holo', 'holo cosmos': 'Holo cosmos', firstEdition: '1re édition' };
 const LANGUAGES = ['FR', 'EN', 'JP', 'DE', 'IT', 'ES', 'CN', 'KR', 'Autre'];
 const FLAGS = { FR: '🇫🇷', EN: '🇬🇧', JP: '🇯🇵', DE: '🇩🇪', IT: '🇮🇹', ES: '🇪🇸', CN: '🇨🇳', KR: '🇰🇷', Autre: '🏳️' };
@@ -639,7 +641,7 @@ async function viewDashboard() {
   const realized = soldCosted.reduce((s, i) => s + proceedsOf(i) - costOf(i), 0);
   const soldUnits = sold.reduce((s, i) => s + i.quantity, 0);
   let total = 0, cost = 0, costCovered = 0, count = 0, unvalued = 0;
-  const byCat = { carte: 0, gradee: 0, scelle: 0 };
+  const byCat = Object.fromEntries(Object.keys(CATEGORIES).map((k) => [k, 0]));
   for (const i of items) {
     count += i.quantity;
     if (i.current) {
@@ -664,8 +666,8 @@ async function viewDashboard() {
         <div class="hero">${eur(total)}</div>
         <div class="muted small">${count} élément${count > 1 ? 's' : ''}${unvalued ? ` · ${unvalued} sans valeur` : ''}</div>
       </div>
-      <div class="tiles">
-        ${Object.entries(CATEGORIES).map(([k, l]) => `<a class="tile" href="#/catalogue/${k}"><div class="label">${l} ›</div><div class="val">${eur(byCat[k])}</div></a>`).join('')}
+      <div class="tiles${Object.keys(CATEGORIES).length > 3 ? ' cats4' : ''}">
+        ${Object.entries(CATEGORIES).map(([k, l]) => `<a class="tile" href="#/catalogue/${k}"><div class="label">${l} ›</div><div class="val">${Object.keys(CATEGORIES).length > 3 ? eur0(byCat[k]) : eur(byCat[k])}</div></a>`).join('')}
       </div>
     </section>
     <div class="tiles mini">
@@ -947,7 +949,7 @@ const MISSING = {
 const hasCatalogImage = (i) => i.category === 'scelle' && !!i.cardmarket_id && !!sealedCatalog?.byId.get(Number(i.cardmarket_id))?.img;
 function missingOf(i) {
   const m = [];
-  const linked = (i.category === 'scelle' && i.cardmarket_id) || (i.category === 'carte' && (i.tcgdex_id || i.cardmarket_id)) || (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && i.tcgplayer_id);
+  const linked = (['scelle', 'jumbo'].includes(i.category) && i.cardmarket_id) || (i.category === 'carte' && (i.tcgdex_id || i.cardmarket_id)) || (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && i.tcgplayer_id);
   if (!i.current) m.push(['valeur', linked ? 'prix au prochain relevé' : 'sans valeur']);
   if (i.category === 'scelle' && !i.cardmarket_id) m.push(['lien', 'non relié à Cardmarket']);
   if (i.category === 'carte' && !i.tcgdex_id && !i.cardmarket_id) m.push(['lien', 'non reliée (ni TCGdex ni Cardmarket)']);
@@ -2223,7 +2225,7 @@ function options(list, selected, labels) {
 async function showItemForm(body, item, card = null) {
   const cat = item.category;
   const editing = Boolean(item.id);
-  const tcgId = card?.id ?? item.tcgdex_id ?? null;
+  const tcgId = cat === 'jumbo' ? null : card?.id ?? item.tcgdex_id ?? null;
   const variants = card ? Object.entries(card.variants ?? {}).filter(([, ok]) => ok).map(([k]) => k) : [];
   // Holo cosmos (illustration et bords à paillettes : blisters, coffrets, promos) : jamais listée par TCGdex, toujours proposée
   const variantList = variants.length ? [...variants, 'holo cosmos'] : Object.keys(VARIANTS);
@@ -2246,7 +2248,8 @@ async function showItemForm(body, item, card = null) {
       ${imgSrc ? `<img class="big" referrerpolicy="no-referrer" alt="${esc(defaults.name)}" src="${esc(imgSrc)}">`
         : card ? '<div class="bignoimg">Pas d\'image officielle</div>' : ''}
       ${card ? `<div class="notice">Vérifie que c'est bien ta carte : <strong>${esc(card.name)}</strong>, ${esc(card.set?.name)} ${esc(defaults.card_number)}${card.rarity ? ` · ${esc(card.rarity)}` : ''}.</div>` : ''}
-      ${editing && cat !== 'scelle' ? `<div class="card small">${tcgId ? `Carte TCGdex : <strong>${esc(tcgId)}</strong>` : '<span class="muted">Pas reliée à une carte TCGdex : pas d\'image ni de prix Cardmarket automatiques.</span>'}
+      ${cat === 'jumbo' ? '<div class="notice small">Carte jumbo : hors sets, et sans prix automatique (Cardmarket n\'en cote presque aucune). Indique ta propre estimation comme valeur.</div>' : ''}
+      ${editing && cat !== 'scelle' && cat !== 'jumbo' ? `<div class="card small">${tcgId ? `Carte TCGdex : <strong>${esc(tcgId)}</strong>` : '<span class="muted">Pas reliée à une carte TCGdex : pas d\'image ni de prix Cardmarket automatiques.</span>'}
         <br><button type="button" class="link" id="relink">${tcgId ? 'Changer de carte' : 'Relier à une carte TCGdex'}</button></div>` : ''}
       ${editing ? '' : '<div id="already"></div>'}
       <div><label for="f-name">Nom</label><input id="f-name" name="name" required value="${esc(defaults.name)}"></div>
@@ -2267,7 +2270,7 @@ async function showItemForm(body, item, card = null) {
         </div>
         <div class="row2">
           <div><label for="f-var">Variante</label><select id="f-var" name="variant">${options(variantList, defaults.variant, VARIANTS)}</select></div>
-          ${cat === 'carte'
+          ${cat === 'carte' || cat === 'jumbo'
             ? `<div><label for="f-cond">État</label><select id="f-cond" name="condition"><option value="">—</option>${options(CONDITIONS, item.condition ?? 'Near Mint')}</select></div>`
             : `<div><label for="f-grader">Société de gradation</label><select id="f-grader" name="grader">${options(GRADERS, item.grader)}</select></div>`}
         </div>
@@ -2575,7 +2578,7 @@ async function viewItem(id) {
     ${isSold(i) ? `<div class="notice">Vendu le ${frDate(i.sold_date)} : ${i.quantity} × ${eur(i.sold_price)}${i.sold_fees ? `, frais de vente ${eur(i.sold_fees)}` : ''}, soit ${eur(proceedsOf(i))} net. Cet objet ne compte plus dans la valeur de ta collection. <button class="link" id="unsell">Annuler la vente</button></div>` : ''}
     ${staleNote(i) && cur && !isOut(i) ? `<div class="notice">Cette valeur a été saisie à la main le ${frDate(cur.date)}. Pense à la mettre à jour ci-dessous.</div>` : ''}
     ${!isOut(i) && i.category === 'scelle' && !i.cardmarket_id ? `<div class="notice">Pas relié à un produit Cardmarket : pas de prix automatique. <button class="link" id="link">Relier à Cardmarket</button></div>` : ''}
-    ${!isOut(i) && i.category !== 'scelle' && !i.tcgdex_id && !i.cardmarket_id ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
+    ${!isOut(i) && i.category !== 'scelle' && i.category !== 'jumbo' && !i.tcgdex_id && !i.cardmarket_id ? `<div class="notice">Pas reliée à une carte TCGdex${i.category === 'carte' ? ' : pas de prix automatique' : ''}. <button class="link" id="link">Relier à une carte</button></div>` : ''}
     <h2>Évolution de la valeur unitaire</h2>
     <div class="card"><div class="chart" id="chart"></div></div>
     <div id="cmstats"></div>
@@ -3411,7 +3414,7 @@ async function viewData() {
     <div class="card stack">
       <p class="small">Fichier CSV (séparateur « ; » ou « , ») avec une ligne d'en-tête. Colonnes reconnues :</p>
       <p class="small muted">${CSV_COLUMNS.join(' ; ')}</p>
-      <p class="small muted">« categorie » vaut carte, gradee ou scelle. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle. « tcgplayer_id » (gradée PSA anglaise ou japonaise) active le prix PSA automatique. « image » : adresse https d'une image, si l'image officielle manque. « ajustement » : % appliqué au prix automatique. « frais » : frais d'achat de toute la ligne. « date_vente », « prix_vente » (unitaire), « frais_vente » : pour un objet vendu.</p>
+      <p class="small muted">« categorie » vaut carte, gradee, scelle ou jumbo. Avec un « tcgdex_id » (carte) ou un « cardmarket_id » (scellé), le nom, l'extension et le prix sont complétés automatiquement. « valeur » est une valeur manuelle. « tcgplayer_id » (gradée PSA anglaise ou japonaise) active le prix PSA automatique. « image » : adresse https d'une image, si l'image officielle manque. « ajustement » : % appliqué au prix automatique. « frais » : frais d'achat de toute la ligne. « date_vente », « prix_vente » (unitaire), « frais_vente » : pour un objet vendu.</p>
       <input type="file" id="csv" accept=".csv,text/csv,text/plain">
       <div id="importlog" class="small"></div>
     </div></details>

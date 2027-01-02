@@ -100,3 +100,7 @@ create or replace function public.collection_history(p_from date, p_step integer
 -- 12. Cartes tirées d'un produit ouvert : opened_from = identifiant de la ligne du produit ouvert.
 --     Pas de clé étrangère : une restauration recrée les lignes dans n'importe quel ordre.
 alter table public.items add column if not exists opened_from uuid;
+
+-- Bloc 14 : catégorie « jumbo » (cartes géantes)
+alter table public.items drop constraint if exists items_category_check;
+alter table public.items add constraint items_category_check check (category in ('carte','gradee','scelle','jumbo'));

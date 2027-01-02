@@ -559,3 +559,7 @@ details.sexpl p { margin: 4px 0; }
 .settiles.rows .settile { grid-template-areas: "logo name pct" "logo bar cnt" "logo fin fin"; }
 .settiles.rows .fin { grid-area: fin; }
 .setsnearsort { grid-column: 1 / -1; }
+/* Accueil : 4 catégories sur une ligne */
+.tiles.cats4 { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.tiles.cats4 .tile { padding: 8px 7px; min-width: 0; }
+.tiles.cats4 .val { font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
