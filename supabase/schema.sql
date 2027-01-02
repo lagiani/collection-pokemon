@@ -104,3 +104,8 @@ alter table public.items add column if not exists opened_from uuid;
 -- Bloc 14 : catégorie « jumbo » (cartes géantes)
 alter table public.items drop constraint if exists items_category_check;
 alter table public.items add constraint items_category_check check (category in ('carte','gradee','scelle','jumbo'));
+
+-- Bloc 15 : prix TCGplayer des cartes jumbo (source « tcgplayer »)
+alter table public.price_history drop constraint if exists price_history_source_check;
+alter table public.price_history add constraint price_history_source_check check (source in ('tcgdex', 'manuel', 'cardmarket', 'psa', 'tcgplayer'));
+create or replace view public.latest_auto_price with (security_invoker = true) as select distinct on (item_id) item_id, value, date from public.price_history where source in ('tcgdex', 'cardmarket', 'psa', 'tcgplayer') order by item_id, date desc;

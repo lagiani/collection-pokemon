@@ -171,6 +171,35 @@ if (graded.length && !PPT_KEY) {
   }
 }
 
+// Cartes jumbo liées à une fiche TCGplayer : prix de marché TCGplayer (groupe « Jumbo Cards », via tcgcsv.com),
+// en dollars, converti en euros au taux BCE. Cardmarket ne cote presque aucune jumbo.
+const jumbos = await selectAll('items?select=id,user_id,tcgplayer_id&category=eq.jumbo&tcgplayer_id=not.is.null&order=id').catch((e) => {
+  console.log(`Jumbos ignorées : ${e.message}`);
+  return [];
+});
+if (jumbos.length) {
+  try {
+    const rate = await usdPerEur();
+    const prices = new Map();
+    for (const x of (await fetchJson('https://tcgcsv.com/tcgplayer/3/1528/prices', { headers: { 'User-Agent': 'collection-pokemon' } })).results) {
+      const usd = x.marketPrice ?? x.midPrice;
+      if (usd != null && !prices.has(x.productId)) prices.set(x.productId, usd);
+    }
+    let found = 0;
+    for (const item of jumbos) {
+      const usd = prices.get(Number(item.tcgplayer_id));
+      if (usd == null) continue;
+      found++;
+      const value = Math.round((usd / rate) * 100) / 100;
+      if (latest.get(item.id) === value) continue;
+      rows.push({ item_id: item.id, user_id: item.user_id, date: today, value, low: null, avg30: null, source: 'tcgplayer' });
+    }
+    console.log(`Jumbos : ${jumbos.length} suivie(s), ${found} prix TCGplayer trouvé(s).`);
+  } catch (e) {
+    console.log(`Prix des jumbos non relevés : ${e.message}`);
+  }
+}
+
 // Toutes les lignes d'un même envoi doivent avoir les mêmes colonnes (« sales » n'existe qu'après le bloc 6)
 if (rows.some((r) => 'sales' in r)) for (const r of rows) if (!('sales' in r)) r.sales = null;
 

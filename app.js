@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 147;
+const APP_VERSION = 148;
 // Jumbo : cartes géantes (ETB, coffrets, promos). Hors sets et sans fiche TCGdex ; cotées par Cardmarket seulement
 // si elles y sont reliées (cardmarket_id, rare), sinon valeur manuelle.
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé', jumbo: 'Jumbo' };
@@ -949,7 +949,7 @@ const MISSING = {
 const hasCatalogImage = (i) => i.category === 'scelle' && !!i.cardmarket_id && !!sealedCatalog?.byId.get(Number(i.cardmarket_id))?.img;
 function missingOf(i) {
   const m = [];
-  const linked = (['scelle', 'jumbo'].includes(i.category) && i.cardmarket_id) || (i.category === 'carte' && (i.tcgdex_id || i.cardmarket_id)) || (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && i.tcgplayer_id);
+  const linked = (['scelle', 'jumbo'].includes(i.category) && i.cardmarket_id) || (i.category === 'carte' && (i.tcgdex_id || i.cardmarket_id)) || (i.category === 'gradee' && /^psa$/i.test(i.grader ?? '') && i.tcgplayer_id) || (i.category === 'jumbo' && i.tcgplayer_id);
   if (!i.current) m.push(['valeur', linked ? 'prix au prochain relevé' : 'sans valeur']);
   if (i.category === 'scelle' && !i.cardmarket_id) m.push(['lien', 'non relié à Cardmarket']);
   if (i.category === 'carte' && !i.tcgdex_id && !i.cardmarket_id) m.push(['lien', 'non reliée (ni TCGdex ni Cardmarket)']);
@@ -2248,7 +2248,7 @@ async function showItemForm(body, item, card = null) {
       ${imgSrc ? `<img class="big" referrerpolicy="no-referrer" alt="${esc(defaults.name)}" src="${esc(imgSrc)}">`
         : card ? '<div class="bignoimg">Pas d\'image officielle</div>' : ''}
       ${card ? `<div class="notice">Vérifie que c'est bien ta carte : <strong>${esc(card.name)}</strong>, ${esc(card.set?.name)} ${esc(defaults.card_number)}${card.rarity ? ` · ${esc(card.rarity)}` : ''}.</div>` : ''}
-      ${cat === 'jumbo' ? '<div class="notice small">Carte jumbo : hors sets, et sans prix automatique (Cardmarket n\'en cote presque aucune). Indique ta propre estimation comme valeur.</div>' : ''}
+      ${cat === 'jumbo' ? '<div class="notice small">Carte jumbo : hors sets. Cardmarket n\'en cote presque aucune : relie-la à sa fiche TCGplayer (plus bas) pour un prix automatique, sinon indique ta propre estimation.</div>' : ''}
       ${editing && cat !== 'scelle' && cat !== 'jumbo' ? `<div class="card small">${tcgId ? `Carte TCGdex : <strong>${esc(tcgId)}</strong>` : '<span class="muted">Pas reliée à une carte TCGdex : pas d\'image ni de prix Cardmarket automatiques.</span>'}
         <br><button type="button" class="link" id="relink">${tcgId ? 'Changer de carte' : 'Relier à une carte TCGdex'}</button></div>` : ''}
       ${editing ? '' : '<div id="already"></div>'}
@@ -2274,6 +2274,9 @@ async function showItemForm(body, item, card = null) {
             ? `<div><label for="f-cond">État</label><select id="f-cond" name="condition"><option value="">—</option>${options(CONDITIONS, item.condition ?? 'Near Mint')}</select></div>`
             : `<div><label for="f-grader">Société de gradation</label><select id="f-grader" name="grader">${options(GRADERS, item.grader)}</select></div>`}
         </div>
+        ${cat === 'jumbo' ? `<div><label for="f-tcgp">Fiche TCGplayer, pour le prix automatique (facultatif)</label>
+          <input id="f-tcgp" name="tcgplayer_id" inputmode="url" autocomplete="off" value="${esc(item.tcgplayer_id ?? '')}" placeholder="numéro ou adresse tcgplayer.com/product/…">
+          <p class="small muted" style="margin:4px 0 0">Catégorie « Jumbo Cards » de tcgplayer.com : prix du marché américain (version anglaise), converti en euros. Le prix arrive au relevé suivant.</p></div>` : ''}
         ${cat === 'gradee' ? `<div><label for="f-grade">Note</label><input id="f-grade" name="grade" inputmode="decimal" value="${esc(item.grade ?? '')}" placeholder="ex. 10"></div>
         <div><label for="f-tcgp">Fiche TCGplayer, pour le prix PSA automatique (facultatif)</label>
           <input id="f-tcgp" name="tcgplayer_id" inputmode="url" autocomplete="off" value="${esc(item.tcgplayer_id ?? '')}" placeholder="numéro ou adresse tcgplayer.com/product/…">
@@ -2454,7 +2457,7 @@ async function showItemForm(body, item, card = null) {
       if (adj != null || 'price_adjust' in item) row.price_adjust = adj;
       const customImg = parseImageUrl(f.get('image_custom'));
       if (cat === 'scelle') row.cardmarket_id = cmId;
-      if (cat === 'gradee') {
+      if (cat === 'gradee' || cat === 'jumbo') {
         const raw = f.get('tcgplayer_id')?.trim();
         row.tcgplayer_id = parseTcgplayerId(raw);
         if (raw && !row.tcgplayer_id) throw new Error('fiche TCGplayer illisible : colle le numéro ou l\'adresse de la page produit');
@@ -2562,7 +2565,7 @@ async function viewItem(id) {
         <div class="tile"><div class="label">Plus-value${isSold(i) ? ' réalisée' : ''}</div><div class="val ${gain == null ? '' : gain >= 0 ? 'up' : 'down'}">${gain == null ? '—' : (gain >= 0 ? '+' : '') + eur(gain)}</div><div class="sub">${cost != null ? `payé ${eur(cost)}` : 'prix d\'achat non saisi'}</div></div>
         <div class="tile"><div class="label">Sur 30 jours</div><div class="val ${move30 ? (move30.d >= 0 ? 'up' : 'down') : ''}">${move30 ? `${move30.pct >= 0 ? '+' : ''}${move30.pct.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} %` : '—'}</div><div class="sub">${move30 ? `${move30.d >= 0 ? '+' : ''}${eur(move30.d)} l'unité` : 'pas assez d\'historique'}</div></div>
       </div>
-      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : 'moyenne des ventes Cardmarket sur 30 jours'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 && cur.source !== 'tcgdex' ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
+      ${cur ? `<p class="muted small">Dernière valeur : ${cur.source === 'manuel' ? 'saisie manuelle' : cur.source === 'psa' ? `prix médian des ventes ${esc(i.grader ?? '')} ${esc(i.grade ?? '')} sur 30 jours${cur.sales ? ` (${cur.sales} ventes)` : ''}, eBay et Fanatics Collect, converti en euros au taux BCE,` : cur.source === 'cardmarket' ? 'prix moyen de vente Cardmarket' : cur.source === 'tcgplayer' ? 'prix de marché TCGplayer (ventes américaines, version anglaise), converti en euros au taux BCE,' : 'moyenne des ventes Cardmarket sur 30 jours'}${adjusted ? ` (${eur(cur.raw_value)}, ajusté de ${fmtAdjust(i.price_adjust)})` : ''} du ${new Date(cur.date + 'T00:00:00').toLocaleDateString('fr-FR')}${cur.avg30 && cur.source !== 'tcgdex' ? ` · moyenne 30 j ${eur(cur.avg30)}` : ''}${cur.low ? ` · plus bas ${eur(cur.low)}` : ''}</p>` : ''}
     </div>
     ${i.opened_from ? (() => { const o = items.find((x) => x.id === i.opened_from); return o ? `<div class="notice">Tirée de <a href="#/item/${o.id}">${esc(openingLabel(o))}</a>.</div>` : ''; })() : ''}
     ${isOpened(i) ? (() => {
