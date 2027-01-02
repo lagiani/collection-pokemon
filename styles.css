@@ -563,3 +563,7 @@ details.sexpl p { margin: 4px 0; }
 .tiles.cats4 { grid-template-columns: repeat(4, 1fr); gap: 6px; }
 .tiles.cats4 .tile { padding: 8px 7px; min-width: 0; }
 .tiles.cats4 .val { font-size: .92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Accueil : catégories un peu plus grandes que les tuiles du dessous, pour les faire ressortir */
+.stack .tiles.cats4 .tile { padding: 9px 6px 9px 8px; }
+.tiles.cats4 .label { font-size: .9rem; font-weight: 600; white-space: nowrap; }
+.tiles.cats4 .val { font-size: 1.05rem; }

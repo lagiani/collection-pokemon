@@ -23,7 +23,7 @@ const daysAgo = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 1
 const num = (v) => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 
 // À changer avec CACHE dans sw.js à chaque mise à jour : affiché dans Données
-const APP_VERSION = 148;
+const APP_VERSION = 149;
 // Jumbo : cartes géantes (ETB, coffrets, promos). Hors sets et sans fiche TCGdex ; cotées par Cardmarket seulement
 // si elles y sont reliées (cardmarket_id, rare), sinon valeur manuelle.
 const CATEGORIES = { carte: 'Carte', gradee: 'Gradée', scelle: 'Scellé', jumbo: 'Jumbo' };
